@@ -20,7 +20,7 @@ from .service import build_and_store_result, channels_for
 
 _END = {"type": "__end__"}
 _FINISHED = ("completed", "cancelled", "failed")
-MAX_ACTIVE_JOBS = 2
+MAX_ACTIVE_JOBS = 1        # parallel runs would distort each other
 MAX_KEPT_JOBS = 20
 HEARTBEAT_SECONDS = 5.0
 
@@ -67,7 +67,7 @@ class JobManager:
         if not self.db.get_source(source_id):
             raise KeyError(f"source {source_id} not found")
         if sum(j.status not in _FINISHED for j in self.jobs.values()) >= MAX_ACTIVE_JOBS:
-            raise TooManyJobs("Too many benchmarks are running. Wait or cancel one.")
+            raise TooManyJobs("Another benchmark is running. Wait for it or cancel it.")
         for old in [j.id for j in self.jobs.values()
                     if j.status in _FINISHED][:-MAX_KEPT_JOBS]:
             del self.jobs[old]

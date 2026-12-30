@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from typing import Optional
 
 from .policy import FetchError, NetworkPolicy, SSRFError, resolve_checked
@@ -27,6 +28,8 @@ class EgressProxy:
     def __init__(self, policy: NetworkPolicy):
         self.policy = policy
         self.url = ""
+        self.first_request_at: Optional[float] = None   # time.monotonic()
+        self.connect_s: Optional[float] = None          # first DNS + TCP connect
         self._server: Optional[asyncio.Server] = None
         self._tasks: set[asyncio.Task] = set()
 
@@ -49,6 +52,9 @@ class EgressProxy:
         upstream: Optional[asyncio.StreamWriter] = None
         try:
             head = await asyncio.wait_for(r.readuntil(b"\r\n\r\n"), _HEAD_TIMEOUT)
+            asked_at = time.monotonic()
+            if self.first_request_at is None:
+                self.first_request_at = asked_at
             lines = head.decode("latin-1").split("\r\n")
             method, target, _ = lines[0].split(" ", 2)
             tunnel = method == "CONNECT"
@@ -62,6 +68,8 @@ class EgressProxy:
             ips = await asyncio.get_running_loop().run_in_executor(
                 None, resolve_checked, host, port, self.policy)
             up_r, upstream = await self._dial(ips, port)
+            if self.connect_s is None:
+                self.connect_s = round(time.monotonic() - asked_at, 4)
             if tunnel:
                 w.write(b"HTTP/1.1 200 Connection established\r\n\r\n")
                 await asyncio.gather(_pipe(r, upstream), _pipe(up_r, w))

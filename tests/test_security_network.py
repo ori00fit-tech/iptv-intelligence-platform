@@ -14,7 +14,7 @@ from app.net.policy import (FetchError, NetworkPolicy, SSRFError, ip_is_blocked,
                             resolve_checked)
 from app.net.safe_fetch import fetch_text
 
-CFG = BenchmarkConfig(sample_seconds=2, timeout_seconds=8, retries=0)
+CFG = BenchmarkConfig(sample_seconds=2, timeout_seconds=8, repeats=1)
 
 
 def allow(*servers):
@@ -134,7 +134,7 @@ def test_allowed_https_stream_works(hls, tmp_path):
                            cwd=hls, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         time.sleep(0.7)
-        url = f"https://127.0.0.1:{port}/clip.mp4"
+        url = f"https://127.0.0.1:{port}/s0.ts"
         ok = probe(url, NetworkPolicy.from_config(True, [f"127.0.0.1:{port}"]))
         assert ok.height == 240, ok.error
         assert probe(url).status == TestStatus.NOT_TESTED

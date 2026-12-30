@@ -30,21 +30,29 @@ database:
 benchmark:
   # Controlled playback probing. Keep these conservative to avoid hammering
   # any source and to respect rate limits.
-  sample_seconds: 8          # how long ffprobe reads each stream
-  timeout_seconds: 20        # hard timeout per stream
-  max_concurrency: 4         # max simultaneous probes
-  retries: 1                 # retry attempts per stream on failure
-  retry_backoff_seconds: 2
+  sample_seconds: 8          # seconds of media played in each repeat
+  timeout_seconds: 20        # wait this long for the first media, then for the rest
+  # Channels tested at once. Above 1 they compete for your own connection,
+  # which shows up as buffering, and many accounts allow a single connection.
+  max_concurrency: 1
+  repeats: 3                 # times each channel is played
+  min_valid_repeats: 2       # fewer valid values than this -> UNKNOWN
+  repeat_pause_seconds: 1
+  playback_buffer_seconds: 2 # buffer of the simulated player used to find stalls
   user_agent: "IPTV-Intelligence/1.0 (+local media QA)"
 
 scoring:
+  # No score unless this share of the tested channels has every critical metric,
+  # and at least min_channels do (or all of them, for smaller sources).
+  min_coverage: 0.7
+  min_channels: 3
   # Weighted ranking. Weights must sum to 1.0 (validated at load time).
   weights:
-    source_reliability: 0.15     # reachable, low error rate
+    source_reliability: 0.15     # share of repeats that played
     stream_startup: 0.20         # time to first frame
-    bitrate: 0.20                # measured average bitrate
+    bitrate: 0.20                # audio + video bitrate of the media received
     resolution: 0.15             # measured vertical resolution
-    stability: 0.20              # buffering / interruptions / packet issues
+    stability: 0.20              # worst of stalls, interruptions, decode errors
     coverage: 0.10               # channel + language breadth
   # Reference points used to normalize raw metrics to 0..1
   references:

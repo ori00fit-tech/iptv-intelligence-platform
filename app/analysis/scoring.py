@@ -1,8 +1,8 @@
 """Weighted ranking engine.
 
 Turns raw probe measurements into normalized 0..1 subscores and a final
-weighted score. If critical measurements are missing, the source is marked
-INCOMPLETE and receives NO score (never a fabricated one).
+weighted score. If too few channels have every critical measurement, the source
+is marked INCOMPLETE and receives NO score (never a fabricated one).
 """
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from typing import Optional
 
 from ..config import ScoringConfig
 from ..models import ProbeResult, SourceResult, TestStatus
+from .trace import summarize
 
 
 def _clamp(x: float) -> float:
@@ -35,79 +36,96 @@ def _norm_low_good(value: Optional[float], good: float, bad: float) -> Optional[
     return _clamp((bad - value) / (bad - good))
 
 
+def channel_stability(p: ProbeResult) -> Optional[float]:
+    """Worst of three checks, each reaching 0 at: 10% of the time stalled,
+    3 interruptions per repeat, 10 decode errors per repeat."""
+    if None in (p.rebuffer_ratio, p.interruptions, p.playback_errors):
+        return None
+    return _clamp(1 - max(p.rebuffer_ratio / 0.10, p.interruptions / 3, p.playback_errors / 10))
+
+
 def score_source(
     source: SourceResult,
     probes: list[ProbeResult],
     cfg: ScoringConfig,
 ) -> SourceResult:
     ref = cfg.references
+    attempted = [p for p in probes if p.status != TestStatus.NOT_TESTED]
     tested = [p for p in probes if p.status == TestStatus.STREAM_TESTED]
-    reachable = [p for p in probes
-                 if p.status in (TestStatus.STREAM_TESTED, TestStatus.SOURCE_REACHABLE)]
-
-    source.channels_tested = len([p for p in probes if p.status != TestStatus.NOT_TESTED])
+    reachable = [p for p in attempted if p.status != TestStatus.TEST_FAILED]
+    source.channels_tested = len(attempted)
     source.channels_ok = len(tested)
 
-    # --- raw aggregate metrics (None when unmeasured) ---
-    def avg(vals: list[Optional[float]]) -> Optional[float]:
-        clean = [v for v in vals if v is not None]
-        return round(mean(clean), 2) if clean else None
+    # --- one value per channel, None when unmeasured ---
+    per_channel = {
+        "stream_startup": [p.time_to_first_frame_s for p in tested],
+        "bitrate": [p.avg_bitrate_kbps for p in tested],
+        "resolution": [p.height for p in tested],
+        "stability": [channel_stability(p) for p in tested],
+    }
 
-    startup = avg([p.time_to_first_frame_s for p in tested])
-    bitrate = avg([p.avg_bitrate_kbps for p in tested])
-    resolution = avg([float(p.height) for p in tested if p.height])
-    errors = avg([float(p.playback_errors) for p in tested if p.playback_errors is not None])
+    def avg(name: str, vals: list, digits: int = 2) -> Optional[float]:
+        clean = [float(v) for v in vals if v is not None]
+        if not clean:
+            return None
+        source.stats[name] = summarize(clean)
+        return round(mean(clean), digits)
+
+    startup = avg("startup_s", per_channel["stream_startup"])
+    bitrate = avg("bitrate_kbps", per_channel["bitrate"])
+    resolution = avg("resolution_p", per_channel["resolution"])
+    stability = avg("stability", per_channel["stability"], 3)
+    plays = [p.repeats_ok / p.repeats_done if p.repeats_done else
+             float(p.status == TestStatus.STREAM_TESTED) for p in attempted]
     source.metrics = {
+        "avg_connect_s": avg("connect_s", [p.connect_s for p in tested], 3),
         "avg_startup_s": startup,
         "avg_bitrate_kbps": bitrate,
         "avg_resolution_p": resolution,
-        "avg_playback_errors": errors,
-        "reachable_ratio": (round(len(reachable) / source.channels_tested, 3)
-                            if source.channels_tested else None),
+        "avg_rebuffer_pct": avg("rebuffer_pct", [
+            None if p.rebuffer_ratio is None else p.rebuffer_ratio * 100 for p in tested]),
+        "avg_interruptions": avg("interruptions", [p.interruptions for p in tested]),
+        "avg_playback_errors": avg("playback_errors", [p.playback_errors for p in tested]),
+        "reachable_ratio": round(len(reachable) / len(attempted), 3) if attempted else None,
+        "play_success_ratio": round(mean(plays), 3) if plays else None,
     }
 
     # --- subscores ---
-    sub: dict[str, float] = {}
-
-    reach_ratio = source.metrics["reachable_ratio"]
-    if reach_ratio is not None:
-        sub["source_reliability"] = reach_ratio
-
-    s = _norm_low_good(startup, ref.get("startup_good_s", 1.5), ref.get("startup_bad_s", 8.0))
-    if s is not None:
-        sub["stream_startup"] = s
-
-    b = _norm_high_good(bitrate, ref.get("bitrate_floor_kbps", 500),
-                        ref.get("bitrate_good_kbps", 8000))
-    if b is not None:
-        sub["bitrate"] = b
-
-    r = _norm_high_good(resolution, 240, ref.get("resolution_good_p", 1080))
-    if r is not None:
-        sub["resolution"] = r
-
-    if errors is not None:
-        # 0 errors -> 1.0 ; degrade gently as errors climb
-        sub["stability"] = _clamp(1.0 - min(errors, 10) / 10.0)
-
-    # coverage: breadth of categories + languages, normalized softly
-    breadth = len(source.categories) + len(source.languages)
-    if source.channels_total:
-        sub["coverage"] = _clamp(breadth / 12.0)
-
+    raw = {
+        "source_reliability": source.metrics["play_success_ratio"],
+        "stream_startup": _norm_low_good(
+            startup, ref.get("startup_good_s", 1.5), ref.get("startup_bad_s", 8.0)),
+        "bitrate": _norm_high_good(bitrate, ref.get("bitrate_floor_kbps", 500),
+                                   ref.get("bitrate_good_kbps", 8000)),
+        "resolution": _norm_high_good(resolution, 240, ref.get("resolution_good_p", 1080)),
+        "stability": stability,
+        # breadth of categories + languages, normalized softly
+        "coverage": (_clamp((len(source.categories) + len(source.languages)) / 12.0)
+                     if source.channels_total else None),
+    }
+    sub: dict[str, float] = {k: v for k, v in raw.items() if v is not None}
     source.subscores = {k: round(v, 3) for k, v in sub.items()}
 
-    # --- critical-measurement gate ---
-    critical = {"stream_startup", "bitrate", "resolution", "stability"}
-    missing_critical = critical - set(sub.keys())
-    if tested and missing_critical:
-        source.notes.append(
-            "Missing critical metrics: " + ", ".join(sorted(missing_critical))
-        )
-    if not tested or missing_critical:
+    # --- measurement-coverage gate ---
+    # Failed and refused channels count as unmeasured, so a source cannot be
+    # judged by the one channel that happened to work.
+    full = sum(all(per_channel[m][i] is not None for m in per_channel)
+               for i in range(len(tested)))
+    sampled = len(probes)
+    need = min(cfg.min_channels, source.channels_total or cfg.min_channels)
+    source.coverage = {
+        "channels_sampled": sampled, "channels_fully_measured": full,
+        "ratio": round(full / sampled, 3) if sampled else 0.0,
+        "required_ratio": cfg.min_coverage, "required_channels": need,
+        "per_metric": {m: sum(v is not None for v in vals)
+                       for m, vals in per_channel.items()},
+    }
+    if full < need or full < cfg.min_coverage * sampled:
         source.status = TestStatus.INCOMPLETE
         source.score = None
-        source.notes.append("Marked INCOMPLETE — no score assigned.")
+        source.notes.append(
+            f"No score: {full} of {sampled} channels fully measured; at least {need} "
+            f"and {cfg.min_coverage:.0%} are required.")
         return source
 
     # --- weighted score over available subscores (reweighted to their sum) ---

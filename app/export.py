@@ -17,6 +17,9 @@ from reportlab.platypus import (SimpleDocTemplate, Paragraph, Spacer, Table,
 from .redact import sanitize
 
 
+UNKNOWN = "UNKNOWN"
+
+
 def _csv_safe(value: Any) -> Any:
     """Stop spreadsheets from running a text cell as a formula."""
     if isinstance(value, str) and value.lstrip()[:1] in ("=", "+", "-", "@"):
@@ -34,8 +37,9 @@ def to_csv(results: list[dict[str, Any]]) -> str:
     buf = io.StringIO()
     fields = ["rank", "label", "status", "score", "channels_total",
               "channels_tested", "channels_ok", "avg_startup_s",
-              "avg_bitrate_kbps", "avg_resolution_p", "avg_playback_errors",
-              "reachable_ratio"]
+              "avg_bitrate_kbps", "avg_resolution_p", "avg_connect_s",
+              "avg_rebuffer_pct", "avg_interruptions", "avg_playback_errors",
+              "reachable_ratio", "play_success_ratio"]
     w = csv.DictWriter(buf, fieldnames=fields, extrasaction="ignore")
     w.writeheader()
     for i, r in enumerate(results, 1):
@@ -45,11 +49,7 @@ def to_csv(results: list[dict[str, Any]]) -> str:
             "score": r.get("score"), "channels_total": r.get("channels_total"),
             "channels_tested": r.get("channels_tested"),
             "channels_ok": r.get("channels_ok"),
-            "avg_startup_s": m.get("avg_startup_s"),
-            "avg_bitrate_kbps": m.get("avg_bitrate_kbps"),
-            "avg_resolution_p": m.get("avg_resolution_p"),
-            "avg_playback_errors": m.get("avg_playback_errors"),
-            "reachable_ratio": m.get("reachable_ratio"),
+            **{k: UNKNOWN if m.get(k) is None else m[k] for k in fields[7:]},
         })
     return buf.getvalue()
 
@@ -72,7 +72,7 @@ def to_pdf(results: list[dict[str, Any]]) -> bytes:
     story.append(Spacer(1, 8 * mm))
 
     header = ["#", "Source", "Status", "Score", "Tested", "Startup s",
-              "Bitrate kbps", "Res p", "Errors"]
+              "Bitrate kbps", "Res p", "Stalled %"]
     data = [header]
     for i, r in enumerate(results, 1):
         m = r.get("metrics", {})
@@ -81,7 +81,7 @@ def to_pdf(results: list[dict[str, Any]]) -> bytes:
             "—" if r.get("score") is None else f'{r.get("score")}',
             f'{r.get("channels_ok",0)}/{r.get("channels_tested",0)}',
             _fmt(m.get("avg_startup_s")), _fmt(m.get("avg_bitrate_kbps")),
-            _fmt(m.get("avg_resolution_p")), _fmt(m.get("avg_playback_errors")),
+            _fmt(m.get("avg_resolution_p")), _fmt(m.get("avg_rebuffer_pct")),
         ])
     table = Table(data, repeatRows=1)
     table.setStyle(TableStyle([
@@ -99,4 +99,4 @@ def to_pdf(results: list[dict[str, Any]]) -> bytes:
 
 
 def _fmt(v) -> str:
-    return "—" if v is None else str(v)
+    return UNKNOWN if v is None else str(v)

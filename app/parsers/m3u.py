@@ -64,7 +64,7 @@ def deduplicate(channels: list[Channel]) -> tuple[list[Channel], int]:
     seen: set[str] = set()
     unique: list[Channel] = []
     for ch in channels:
-        key = ch.url.strip().lower()
+        key = ch.url.strip()          # paths are case-sensitive
         if key in seen:
             continue
         seen.add(key)

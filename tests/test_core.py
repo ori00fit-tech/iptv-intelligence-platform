@@ -78,8 +78,8 @@ def test_scoring_complete():
                     "resolution_good_p": 1080},
     )
     cfg.validate()
-    probes = [_probe(time_to_first_frame_s=1.5, avg_bitrate_kbps=8000,
-                     height=1080, playback_errors=0)]
+    probes = [_probe(time_to_first_frame_s=1.5, avg_bitrate_kbps=8000, height=1080,
+                     playback_errors=0, interruptions=0, rebuffer_ratio=0.0)] * 3
     src = SourceResult(source_id="s1", label="Good", channels_total=5,
                        categories={"News": 3, "Sports": 2},
                        languages={"English": 5})

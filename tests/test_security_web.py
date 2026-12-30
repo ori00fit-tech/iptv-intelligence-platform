@@ -178,7 +178,7 @@ def test_no_credentials_in_any_output(client, monkeypatch, caplog):
         return ProbeResult(url=ch.url, name=ch.name, status=TestStatus.STREAM_TESTED,
                            time_to_first_frame_s=1, avg_bitrate_kbps=5000, height=720,
                            playback_errors=0, error=f"failed opening {ch.url}")
-    monkeypatch.setattr(bench, "_probe_with_retries", fake)
+    monkeypatch.setattr(bench, "_probe_channel", fake)
     # No #EXTINF line, so the channel name falls back to the URL as well.
     r = client.post("/api/sources/import", data={
         "label": f"mine {STREAM}", "playlist_text": f"{STREAM}\n#EXTINF:-1 group-title=\"{STREAM}\",B\n{STREAM}2"})

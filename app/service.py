@@ -135,7 +135,7 @@ def dashboard_data(db: DB) -> dict[str, Any]:
         "best_overall": best_overall,
         "fastest_startup": _best(["metrics", "avg_startup_s"], reverse=False),
         "highest_bitrate": _best(["metrics", "avg_bitrate_kbps"], reverse=True),
-        "most_stable": _best(["metrics", "avg_playback_errors"], reverse=False),
+        "most_stable": _best(["subscores", "stability"], reverse=True),
         "best_sports": _best_by_category(scored, ("Sports", "Football")),
         "best_arabic": _best_by_language(scored, ("Arabic", "Moroccan")),
         "best_movies_series": _best_by_category(scored, ("Movies", "Series")),

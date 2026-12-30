@@ -13,6 +13,7 @@ function toast(m){const t=$("#toast");t.textContent=m;t.classList.add("show");
   clearTimeout(t._t);t._t=setTimeout(()=>t.classList.remove("show"),2800);}
 const plain = v => (v===null||v===undefined||v==="")?"—":v;
 const fmt = v => esc(plain(v));
+const metric = v => v==null ? `<span class="muted sm">UNKNOWN</span>` : esc(v);
 
 /* ---------- tabs ---------- */
 $$(".tab").forEach(t=>t.onclick=()=>{
@@ -53,15 +54,16 @@ function renderTable(){
   tb.innerHTML=rows.map((r,i)=>{const m=r.metrics||{};
     const score=r.score==null?"<span class='pill INCOMPLETE'>—</span>":`<span class="score">${esc(r.score)}</span>`;
     return `<tr>
-      <td>${i+1}</td><td>${esc(r.label)}</td>
+      <td>${i+1}</td><td>${esc(r.label)}${(r.notes||[]).map(n=>`<div class="muted sm note">${esc(n)}</div>`).join("")}</td>
       <td><span class="pill ${esc(r.status)}">${esc(r.status)}</span></td>
       <td>${score}</td><td>${fmt(r.channels_ok)}/${fmt(r.channels_tested)}</td>
-      <td>${fmt(m.avg_startup_s)}</td><td>${fmt(m.avg_bitrate_kbps)}</td>
-      <td>${fmt(m.avg_resolution_p)}</td><td>${fmt(m.avg_playback_errors)}</td>
+      <td>${metric(m.avg_connect_s)}</td><td>${metric(m.avg_startup_s)}</td>
+      <td>${metric(m.avg_bitrate_kbps)}</td><td>${metric(m.avg_resolution_p)}</td>
+      <td>${metric(m.avg_rebuffer_pct)}</td><td>${metric(m.avg_playback_errors)}</td>
       <td><button class="linkbtn" data-run="${esc(r.source_id)}">Test</button>
         · <button class="linkbtn" data-hist="${esc(r.source_id)}">Log</button>
         · <button class="del" data-del="${esc(r.source_id)}">✕</button></td></tr>`;
-  }).join("")||`<tr><td colspan="10" class="muted">No sources yet — use the Import tab.</td></tr>`;
+  }).join("")||`<tr><td colspan="12" class="muted">No sources yet — use the Import tab.</td></tr>`;
   $$("[data-run]",tb).forEach(b=>b.onclick=()=>startJob(b.dataset.run));
   $$("[data-del]",tb).forEach(b=>b.onclick=()=>delSource(b.dataset.del));
   $$("[data-hist]",tb).forEach(b=>b.onclick=()=>showHistory(b.dataset.hist));
@@ -119,7 +121,9 @@ function handleEvent(ev){
     line.className=ok?"ok":(ev.status==="SOURCE_REACHABLE"?"":"fail");
     line.textContent=`${ok?"✓":ev.status==="SOURCE_REACHABLE"?"~":"✕"} ${ev.name} · `+
       `${plain(r.height&&r.height+"p")} · ${plain(r.avg_bitrate_kbps&&r.avg_bitrate_kbps+"k")} · `+
-      `${plain(r.time_to_first_frame_s&&r.time_to_first_frame_s+"s")}`;
+      `${plain(r.time_to_first_frame_s&&r.time_to_first_frame_s+"s")}`+
+      (r.rebuffer_ratio==null?"":` · stalled ${(r.rebuffer_ratio*100).toFixed(1)}%`)+
+      (r.repeats_done?` · ${r.repeats_ok}/${r.repeats_done} plays`:"");
     log.prepend(line);
   }
   else if(ev.type==="job_paused"){setLiveStatus("paused");}
@@ -127,7 +131,7 @@ function handleEvent(ev){
   else if(ev.type==="job_done"||ev.type==="job_cancelled"){
     setLiveStatus(ev.type==="job_done"?"completed":"cancelled");
     $("#liveNow").textContent=ev.score!=null?("score "+ev.score):"";
-    toast(ev.type==="job_done"?`Done · score ${plain(ev.score)}`:"Cancelled");
+    toast(ev.type==="job_done"?ev.score==null?"Done · not enough data for a score":`Done · score ${ev.score}`:"Cancelled");
   }
   else if(ev.type==="__end__"){closeLive();}
 }
@@ -187,10 +191,13 @@ function renderCompare(){
   const rows=[
     ["Status",s=>fmt(s.status)],["Score",s=>fmt(s.score)],
     ["Channels",s=>fmt(s.channels_total)],["Tested",s=>`${fmt(s.channels_ok)}/${fmt(s.channels_tested)}`],
-    ["Startup (s)",s=>fmt((s.metrics||{}).avg_startup_s)],
-    ["Bitrate (kbps)",s=>fmt((s.metrics||{}).avg_bitrate_kbps)],
-    ["Resolution (p)",s=>fmt((s.metrics||{}).avg_resolution_p)],
-    ["Errors",s=>fmt((s.metrics||{}).avg_playback_errors)],
+    ["Connect (s)",s=>metric((s.metrics||{}).avg_connect_s)],
+    ["Startup (s)",s=>metric((s.metrics||{}).avg_startup_s)],
+    ["Bitrate (kbps)",s=>metric((s.metrics||{}).avg_bitrate_kbps)],
+    ["Resolution (p)",s=>metric((s.metrics||{}).avg_resolution_p)],
+    ["Time stalled (%)",s=>metric((s.metrics||{}).avg_rebuffer_pct)],
+    ["Interruptions",s=>metric((s.metrics||{}).avg_interruptions)],
+    ["Decode errors",s=>metric((s.metrics||{}).avg_playback_errors)],
     ["Categories",s=>Object.keys(s.categories||{}).length],
     ["Languages",s=>Object.keys(s.languages||{}).length],
   ];

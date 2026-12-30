@@ -23,6 +23,28 @@ All notable changes to IPTV Intelligence.
 - `python-multipart` was missing, so a clean install could not start.
 - SSE viewers could miss events sent while history was being replayed.
 
+## [Unreleased] — 0.2.1 phase 2: benchmark accuracy
+
+### Fixed
+- HLS bitrate was read from container metadata and could be near zero. It is now
+  computed from the packets received.
+- "Time to first frame" was the run time of ffprobe. It now ends at the first
+  decoded frame, and connection latency is reported separately.
+- Buffering was guessed from log text. It is now derived from packet arrival
+  times, along with interruptions and decode errors.
+- Timeouts were stored as 0 errors. Unmeasured values are now UNKNOWN.
+- A single measured channel could earn a source a high score. Scores now need
+  minimum measurement coverage.
+- Channels whose URLs differ only in letter case were merged.
+
+### Changed
+- Each channel is played 3 times and spread is reported. `retries` is replaced by
+  `repeats`; a failed attempt now counts.
+- One channel is tested at a time by default, and one benchmark at a time.
+- The sample is spread over the playlist instead of taking its first channels.
+- Cancel stops the running channel at once.
+- Scores are not comparable with those of v0.2.0.
+
 ## [0.2.0] — 2026-12-30
 
 ### Added

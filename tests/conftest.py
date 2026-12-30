@@ -22,7 +22,7 @@ def write_config(folder: Path, port: int = 8000, allow: list[str] | None = None)
     raw["server"].update(host="127.0.0.1", port=port)
     raw["database"]["path"] = str(folder / "test.db")
     raw["logging"]["file"] = str(folder / "test.log")
-    raw["benchmark"].update(sample_seconds=2, timeout_seconds=8, retries=0)
+    raw["benchmark"].update(sample_seconds=2, timeout_seconds=8, repeats=1)
     raw["network"] = {"allow_private_targets": bool(allow),
                       "allowed_private_targets": allow or []}
     path = folder / "config.yaml"
@@ -48,7 +48,13 @@ class RecordingServer:
 
             def do_GET(self):
                 outer.hits.append(self.path)
-                status, headers, body = outer.routes.get(self.path, (None, {}, b""))
+                route = outer.routes.get(self.path, (None, {}, b""))
+                if callable(route):
+                    try:
+                        return route(self)
+                    except OSError:
+                        return
+                status, headers, body = route
                 if status is None and folder and (folder / Path(self.path).name).is_file():
                     status, body = 200, (folder / Path(self.path).name).read_bytes()
                 if status is None:

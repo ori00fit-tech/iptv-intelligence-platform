@@ -19,18 +19,31 @@ _ROOT = Path(__file__).resolve().parent.parent
 class BenchmarkConfig:
     sample_seconds: float = 8.0
     timeout_seconds: float = 20.0
-    max_concurrency: int = 4
-    retries: int = 1
-    retry_backoff_seconds: float = 2.0
+    max_concurrency: int = 1
+    repeats: int = 3
+    min_valid_repeats: int = 2
+    repeat_pause_seconds: float = 1.0
+    playback_buffer_seconds: float = 2.0
     user_agent: str = "IPTV-Intelligence/1.0"
+
+    def validate(self) -> None:
+        if not (self.sample_seconds > 0 and self.timeout_seconds > 0
+                and self.playback_buffer_seconds > 0 and self.repeat_pause_seconds >= 0
+                and self.max_concurrency >= 1 and self.repeats >= 1
+                and self.min_valid_repeats >= 1):
+            raise ValueError("benchmark settings must be positive")
 
 
 @dataclass
 class ScoringConfig:
     weights: dict[str, float] = field(default_factory=dict)
     references: dict[str, float] = field(default_factory=dict)
+    min_coverage: float = 0.7
+    min_channels: int = 3
 
     def validate(self) -> None:
+        if not 0 < self.min_coverage <= 1 or self.min_channels < 1:
+            raise ValueError("scoring.min_coverage must be in (0, 1] and min_channels >= 1")
         total = sum(self.weights.values())
         if abs(total - 1.0) > 1e-6:
             raise ValueError(
@@ -95,14 +108,18 @@ def load_config(path: str | Path | None = None) -> Config:
         benchmark=BenchmarkConfig(
             sample_seconds=float(bench.get("sample_seconds", 8)),
             timeout_seconds=float(bench.get("timeout_seconds", 20)),
-            max_concurrency=int(bench.get("max_concurrency", 4)),
-            retries=int(bench.get("retries", 1)),
-            retry_backoff_seconds=float(bench.get("retry_backoff_seconds", 2)),
+            max_concurrency=int(bench.get("max_concurrency", 1)),
+            repeats=int(bench.get("repeats", 3)),
+            min_valid_repeats=int(bench.get("min_valid_repeats", 2)),
+            repeat_pause_seconds=float(bench.get("repeat_pause_seconds", 1)),
+            playback_buffer_seconds=float(bench.get("playback_buffer_seconds", 2)),
             user_agent=bench.get("user_agent", "IPTV-Intelligence/1.0"),
         ),
         scoring=ScoringConfig(
             weights=scoring.get("weights", {}),
             references=scoring.get("references", {}),
+            min_coverage=float(scoring.get("min_coverage", 0.7)),
+            min_channels=int(scoring.get("min_channels", 3)),
         ),
         log_level=logcfg.get("level", "INFO"),
         log_file=_resolve(logcfg.get("file", "data/iptv_intelligence.log")),
@@ -119,6 +136,7 @@ def load_config(path: str | Path | None = None) -> Config:
         ssl_keyfile=server.get("ssl_keyfile"),
     )
     cfg.scoring.validate()
+    cfg.benchmark.validate()
     cfg.db_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.log_file.parent.mkdir(parents=True, exist_ok=True)
     return cfg

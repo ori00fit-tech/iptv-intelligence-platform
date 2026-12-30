@@ -40,6 +40,7 @@ class ProbeResult:
     url: str
     name: Optional[str] = None
     status: TestStatus = TestStatus.NOT_TESTED
+    connect_s: Optional[float] = None               # DNS + TCP connect
     time_to_first_frame_s: Optional[float] = None
     avg_bitrate_kbps: Optional[float] = None
     width: Optional[int] = None
@@ -48,8 +49,15 @@ class ProbeResult:
     video_codec: Optional[str] = None
     audio_codec: Optional[str] = None
     container: Optional[str] = None
-    buffering_events: Optional[int] = None
-    playback_errors: Optional[int] = None
+    # Per-repeat averages, so they can be fractional.
+    buffering_events: Optional[float] = None        # stalls of a simulated player
+    rebuffer_ratio: Optional[float] = None          # share of time spent stalled
+    interruptions: Optional[float] = None           # missing media / broken transfer
+    playback_errors: Optional[float] = None         # decode errors
+    repeats_done: int = 0
+    repeats_ok: int = 0
+    stats: dict[str, dict[str, Any]] = field(default_factory=dict)
+    unknown: dict[str, str] = field(default_factory=dict)   # metric -> reason
     error: Optional[str] = None
 
     def to_dict(self) -> dict[str, Any]:
@@ -75,6 +83,11 @@ class SourceResult:
     subscores: dict[str, float] = field(default_factory=dict)
     score: Optional[float] = None
     notes: list[str] = field(default_factory=list)
+    coverage: dict[str, Any] = field(default_factory=dict)
+    stats: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # 2 = packet-level measurements (v0.2.1+). Results without this field come
+    # from the unreliable v0.2.0 method.
+    method: int = 2
 
     def to_dict(self) -> dict[str, Any]:
         d = asdict(self)

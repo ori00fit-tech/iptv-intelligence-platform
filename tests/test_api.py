@@ -21,12 +21,12 @@ M3U_FAKE = ("#EXTM3U\n"
 @pytest.fixture()
 def fast_probe(monkeypatch):
     async def fake(ch, cfg, *_):
-        return ProbeResult(url=ch.url, status=TestStatus.STREAM_TESTED,
+        return ProbeResult(url=ch.url, name=ch.name, status=TestStatus.STREAM_TESTED,
                            time_to_first_frame_s=1.2, avg_bitrate_kbps=6000,
                            width=1920, height=1080, fps=50.0,
-                           video_codec="h264", audio_codec="aac",
-                           playback_errors=0, buffering_events=0)
-    monkeypatch.setattr(bench, "_probe_with_retries", fake)
+                           video_codec="h264", audio_codec="aac", rebuffer_ratio=0.0,
+                           interruptions=0, playback_errors=0, buffering_events=0)
+    monkeypatch.setattr(bench, "_probe_channel", fake)
 
 
 def test_import_then_live_job_completes(client, fast_probe):

@@ -25,10 +25,10 @@ See [CHANGELOG.md](CHANGELOG.md) for what's new in 0.2.0.
 | Import | Parses extended **M3U/M3U8** playlists (paste, file, or **URL**); deduplicates by URL |
 | Secure URL import | Fetches authorized http/https playlists with **SSRF protection** (blocks loopback/private/link-local/metadata), size + timeout caps, redirect revalidation, no credential logging |
 | Categorize | Classifies channels by **content type, country, language** (Sports, Football, Movies, Series, Documentaries, News, Kids, Arabic, Moroccan, French, English, International) |
-| Benchmark | FFprobe + short FFmpeg read per stream: **time-to-first-frame, bitrate, resolution, fps, codecs, playback errors, buffering** |
+| Benchmark | Plays each stream several times with FFmpeg: **connection latency, time to first frame, real bitrate, resolution, stalls, interruptions, decode errors** |
 | Live progress | **Real-time SSE** per-channel events with **pause / resume / cancel** and a progress bar |
-| Concurrency | Async engine with **strict concurrency limit, timeouts, retries**; configurable sample size |
-| Ranking | **Weighted 0–100 score**; sources missing critical metrics are marked `INCOMPLETE` (no fabricated score); best overall / sports / movies-series / Arabic / fastest / most stable |
+| Concurrency | **Strict concurrency limit, timeouts, repeats**; sample spread over the whole playlist |
+| Ranking | **Weighted 0–100 score**; sources without enough measurements are marked `INCOMPLETE` (no fabricated score); best overall / sports / movies-series / Arabic / fastest / most stable |
 | Dashboard | Responsive dark UI (**desktop + phone**) with tabs, search/sort, **run history** and side-by-side **comparison** |
 | Offline inventory | Masked, network-free parsing of a portal/MAC dump (record count, duplicate portals, expiry status) |
 | Export | **CSV, JSON, PDF** reports — no secrets included |
@@ -88,15 +88,36 @@ size, and scoring weights (validated to sum to 1.0 on startup).
 
 | Component | Weight |
 |-----------|--------|
-| Source reliability (reachable ratio) | 15% |
+| Source reliability (share of repeats that played) | 15% |
 | Stream startup (time to first frame) | 20% |
 | Average bitrate | 20% |
 | Resolution | 15% |
-| Stability (playback errors) | 20% |
+| Stability (worst of stalls, interruptions, decode errors) | 20% |
 | Content & language coverage | 10% |
 
-If any critical metric (startup, bitrate, resolution, stability) is missing,
-the source is `INCOMPLETE` and receives **no** score.
+A score needs startup, bitrate, resolution **and** stability on at least 70% of
+the sampled channels, and on at least 3 channels (or all of them, for smaller
+playlists). Otherwise the source is `INCOMPLETE` and gets **no** score.
+
+## How it measures
+
+Each channel is played 3 times for 8 seconds, over one connection at a time.
+
+| Metric | Meaning |
+|--------|---------|
+| Connect | DNS lookup + TCP connection. Says nothing about stream quality |
+| Startup | First request to first *decoded* video frame; median of the repeats |
+| Bitrate | Audio + video bytes received / seconds of media; not a declared value |
+| Stalled % | Share of time a simulated player with a 2 s buffer would be frozen |
+| Interruptions | Missing media or a broken transfer, per repeat |
+| Errors | Decoder errors after the first frame, per repeat |
+
+A value that could not be measured in at least 2 repeats is `UNKNOWN`, never 0.
+
+Limits: results include your own network, so compare sources from the same place
+at a similar time. Eight seconds cannot show problems that appear after minutes.
+FFmpeg starts differently from a TV app, so use startup to compare sources, not
+as the exact wait on your TV. Stalls before the first keyframe are not visible.
 
 ## API
 
@@ -136,7 +157,8 @@ iptv-intelligence/
 │  │  ├─ m3u.py          playlist parser + dedup
 │  │  └─ inventory.py    OFFLINE masked portal/MAC inventory (no network)
 │  ├─ analysis/
-│  │  ├─ probe.py        FFprobe/FFmpeg stream measurement
+│  │  ├─ probe.py        plays a stream with FFmpeg and combines repeats
+│  │  ├─ trace.py        packet trace -> bitrate, gaps, stalls
 │  │  ├─ benchmark.py    async engine + JobControl (pause/resume/cancel)
 │  │  └─ scoring.py      weighted ranking + INCOMPLETE gate
 │  └─ static/            responsive dark dashboard (index.html, style.css, app.js)
