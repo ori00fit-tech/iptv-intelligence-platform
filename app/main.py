@@ -1,19 +1,24 @@
 """FastAPI application — REST API + dashboard for IPTV Intelligence."""
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Optional
 
-from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Body
+from fastapi import Body, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__, export
+from .auth import COOKIE_NAME, AuthManager, LockedOut
 from .config import load_config, setup_logging
 from .database import DB
-from .jobs import JobManager
-from .net.safe_fetch import SSRFError, FetchError
+from .jobs import JobManager, TooManyJobs
+from .net.policy import FetchError, SSRFError
 from .parsers.inventory import parse_inventory_text
+from .redact import install_log_redaction, sanitize
+from .security import SecurityMiddleware, session_token
 from .service import (import_playlist, import_playlist_from_url, run_benchmark,
                       dashboard_data)
 
@@ -24,7 +29,82 @@ logger = setup_logging(cfg)
 db = DB(cfg.db_path)
 jobs = JobManager(db, cfg)
 
-app = FastAPI(title="IPTV Intelligence", version=__version__)
+
+def announce_pin(pin: str) -> None:
+    # Console only: the PIN must never go through the logger into the log file.
+    print(f"\n  Pairing PIN (one device, single use): {pin[:4]} {pin[4:]}\n", flush=True)
+
+
+auth = AuthManager(db.connection, session_days=cfg.security.session_days,
+                   idle_days=cfg.security.idle_days, announce=announce_pin)
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    install_log_redaction("uvicorn", "uvicorn.access", "uvicorn.error")
+    announce_pin(auth.current_pin)
+    yield
+
+
+# Interactive docs are off: they load scripts from a public CDN.
+app = FastAPI(title="IPTV Intelligence", version=__version__, lifespan=lifespan,
+              docs_url=None, redoc_url=None, openapi_url=None)
+app.add_middleware(SecurityMiddleware, auth=auth,
+                   allowed_hosts=cfg.security.allowed_hosts,
+                   max_body_bytes=cfg.security.max_upload_bytes)
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_request(_: Request, exc: RequestValidationError) -> JSONResponse:
+    """The default handler echoes submitted values, which may hold credentials."""
+    fields = sorted({str(e["loc"][-1]) for e in exc.errors() if e.get("loc")})
+    return JSONResponse({"detail": "Invalid or missing field: " + ", ".join(fields)}, 422)
+
+
+@app.get("/login", response_class=HTMLResponse)
+async def login_page() -> HTMLResponse:
+    return HTMLResponse((_STATIC / "login.html").read_text(encoding="utf-8"))
+
+
+@app.post("/api/auth/login")
+async def api_login(request: Request, pin: str = Body(..., max_length=32),
+                    device_name: str = Body("", max_length=60)) -> JSONResponse:
+    ip = request.client.host if request.client else "unknown"
+    try:
+        token = auth.pair(pin.replace(" ", ""), device_name, ip)
+    except LockedOut:
+        raise HTTPException(429, "Too many wrong PINs. Try again in 15 minutes.")
+    if not token:
+        logger.warning("failed pairing attempt from %s", ip)
+        raise HTTPException(401, "Wrong PIN. Use the latest one shown on the computer.")
+    resp = JSONResponse({"ok": True})
+    resp.set_cookie(COOKIE_NAME, token, max_age=int(cfg.security.session_days * 86400),
+                    httponly=True, samesite="strict", path="/",
+                    secure=request.url.scheme == "https")
+    return resp
+
+
+@app.post("/api/auth/logout")
+async def api_logout(request: Request) -> JSONResponse:
+    device = auth.device_for(session_token(request.headers))
+    if device:
+        auth.revoke(device)
+    resp = JSONResponse({"ok": True})
+    resp.delete_cookie(COOKIE_NAME, path="/")
+    return resp
+
+
+@app.get("/api/auth/devices")
+async def api_devices(request: Request) -> dict:
+    return {"devices": auth.list_devices(),
+            "current": auth.device_for(session_token(request.headers))}
+
+
+@app.delete("/api/auth/devices/{device_id}")
+async def api_revoke_device(device_id: str) -> dict:
+    if not auth.revoke(device_id):
+        raise HTTPException(404, "device not found")
+    return {"revoked": device_id}
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -56,12 +136,12 @@ async def api_dashboard() -> dict:
 
 @app.get("/api/sources")
 async def api_sources() -> dict:
-    return {"sources": db.list_sources()}
+    return sanitize({"sources": db.list_sources()})
 
 
 @app.post("/api/sources/import")
 async def api_import(
-    label: str = Form(...),
+    label: str = Form(..., max_length=120),
     playlist_text: Optional[str] = Form(None),
     file: Optional[UploadFile] = File(None),
 ) -> JSONResponse:
@@ -71,36 +151,40 @@ async def api_import(
     if not text.strip():
         raise HTTPException(400, "No playlist content provided.")
     result = import_playlist(db, label.strip() or "Untitled", text)
-    return JSONResponse(result)
+    return JSONResponse(sanitize(result))
 
 
 @app.post("/api/sources/import_url")
-async def api_import_url(label: str = Form(...), url: str = Form(...)) -> JSONResponse:
+async def api_import_url(label: str = Form(..., max_length=120),
+                         url: str = Form(..., max_length=4096)) -> JSONResponse:
     try:
-        result = import_playlist_from_url(db, cfg, label.strip() or "Untitled", url.strip())
+        result = await import_playlist_from_url(db, cfg, label.strip() or "Untitled", url.strip())
     except SSRFError as e:
         raise HTTPException(400, f"Blocked destination: {e}")
     except FetchError as e:
         raise HTTPException(400, f"Fetch failed: {e}")
-    return JSONResponse(result)
+    return JSONResponse(sanitize(result))
 
 
 @app.post("/api/sources/{sid}/benchmark")
-async def api_benchmark(sid: str, sample_size: Optional[int] = Body(None, embed=True)) -> dict:
+async def api_benchmark(sid: str,
+                        sample_size: Optional[int] = Body(None, embed=True, ge=1)) -> dict:
     """Start a live benchmark job and return its id (stream via SSE)."""
     try:
         job = jobs.start(sid, sample_size)
     except KeyError as e:
         raise HTTPException(404, str(e))
+    except TooManyJobs as e:
+        raise HTTPException(429, str(e))
     return job.snapshot()
 
 
 @app.post("/api/sources/{sid}/benchmark/sync")
 async def api_benchmark_sync(sid: str,
-                             sample_size: Optional[int] = Body(None, embed=True)) -> dict:
+                             sample_size: Optional[int] = Body(None, embed=True, ge=1)) -> dict:
     """Blocking benchmark (no live progress) — handy for scripts/tests."""
     try:
-        return await run_benchmark(db, cfg, sid, sample_size=sample_size)
+        return sanitize(await run_benchmark(db, cfg, sid, sample_size=sample_size))
     except KeyError as e:
         raise HTTPException(404, str(e))
 
@@ -111,17 +195,18 @@ async def api_job(job_id: str) -> dict:
     if not job:
         raise HTTPException(404, "job not found")
     snap = job.snapshot()
-    snap["result"] = job.result
+    snap["result"] = sanitize(job.result)
     return snap
 
 
 @app.get("/api/jobs/{job_id}/events")
-async def api_job_events(job_id: str) -> StreamingResponse:
+async def api_job_events(job_id: str, request: Request) -> StreamingResponse:
     job = jobs.get(job_id)
     if not job:
         raise HTTPException(404, "job not found")
+    token = session_token(request.headers)
     return StreamingResponse(
-        jobs.subscribe(job),
+        jobs.subscribe(job, authorized=lambda: auth.device_for(token) is not None),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
@@ -154,7 +239,7 @@ async def api_delete(sid: str) -> dict:
 async def api_channels(sid: str) -> dict:
     if not db.get_source(sid):
         raise HTTPException(404, "source not found")
-    return {"channels": db.get_channels(sid)}
+    return sanitize({"channels": db.get_channels(sid)})
 
 
 @app.post("/api/inventory")
@@ -168,7 +253,7 @@ async def api_inventory(
         content = (await file.read()).decode("utf-8", "replace")
     if not content.strip():
         raise HTTPException(400, "No content provided.")
-    return parse_inventory_text(content)
+    return sanitize(parse_inventory_text(content))
 
 
 @app.get("/api/export")

@@ -1,12 +1,18 @@
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
-const api = (p, o) => fetch(p, o).then(r => r.ok ? r.json() : r.json().then(e => Promise.reject(e)));
+const api = (p, o) => fetch(p, o).then(r => {
+  if (r.status === 401) location.replace("/login");
+  return r.ok ? r.json() : r.json().then(e => Promise.reject(e));
+});
+// Every value placed into innerHTML must go through esc() (or fmt(), which uses it).
+const esc = v => String(v ?? "").replace(/[&<>"'`]/g, c => `&#${c.charCodeAt(0)};`);
 let STATE = { sources: [], summary: {} };
 let activeJob = null, es = null;
 
 function toast(m){const t=$("#toast");t.textContent=m;t.classList.add("show");
   clearTimeout(t._t);t._t=setTimeout(()=>t.classList.remove("show"),2800);}
-const fmt = v => (v===null||v===undefined||v==="")?"—":v;
+const plain = v => (v===null||v===undefined||v==="")?"—":v;
+const fmt = v => esc(plain(v));
 
 /* ---------- tabs ---------- */
 $$(".tab").forEach(t=>t.onclick=()=>{
@@ -20,8 +26,8 @@ $$(".tab").forEach(t=>t.onclick=()=>{
 /* ---------- dashboard ---------- */
 function renderSummary(s){
   const cards=[
-    ["Sources",s.sources_total,""],["Scored",s.sources_scored,"good"],
-    ["Incomplete",s.sources_incomplete,""],["Channels",s.channels_total,""],
+    ["Sources",fmt(s.sources_total),""],["Scored",fmt(s.sources_scored),"good"],
+    ["Incomplete",fmt(s.sources_incomplete),""],["Channels",fmt(s.channels_total),""],
     ["Best overall",fmt(s.best_overall),"accent"],
     ["Fastest startup",fmt(s.fastest_startup),"accent"],
     ["Highest bitrate",fmt(s.highest_bitrate),"accent"],
@@ -31,7 +37,7 @@ function renderSummary(s){
     ["Best movies/series",fmt(s.best_movies_series),""],
   ];
   $("#summaryCards").innerHTML=cards.map(([k,v,c])=>
-    `<div class="card"><div class="k">${k}</div><div class="v ${c}">${v}</div></div>`).join("");
+    `<div class="card"><div class="k">${esc(k)}</div><div class="v ${esc(c)}">${v}</div></div>`).join("");
 }
 function sortSources(list){
   const key=$("#sortBy").value,q=$("#filterText").value.toLowerCase();
@@ -45,16 +51,16 @@ function sortSources(list){
 function renderTable(){
   const rows=sortSources(STATE.sources),tb=$("#ranking tbody");
   tb.innerHTML=rows.map((r,i)=>{const m=r.metrics||{};
-    const score=r.score==null?"<span class='pill INCOMPLETE'>—</span>":`<span class="score">${r.score}</span>`;
+    const score=r.score==null?"<span class='pill INCOMPLETE'>—</span>":`<span class="score">${esc(r.score)}</span>`;
     return `<tr>
-      <td>${i+1}</td><td>${r.label||""}</td>
-      <td><span class="pill ${r.status}">${r.status}</span></td>
+      <td>${i+1}</td><td>${esc(r.label)}</td>
+      <td><span class="pill ${esc(r.status)}">${esc(r.status)}</span></td>
       <td>${score}</td><td>${fmt(r.channels_ok)}/${fmt(r.channels_tested)}</td>
       <td>${fmt(m.avg_startup_s)}</td><td>${fmt(m.avg_bitrate_kbps)}</td>
       <td>${fmt(m.avg_resolution_p)}</td><td>${fmt(m.avg_playback_errors)}</td>
-      <td><button class="linkbtn" data-run="${r.source_id}">Test</button>
-        · <button class="linkbtn" data-hist="${r.source_id}">Log</button>
-        · <button class="del" data-del="${r.source_id}">✕</button></td></tr>`;
+      <td><button class="linkbtn" data-run="${esc(r.source_id)}">Test</button>
+        · <button class="linkbtn" data-hist="${esc(r.source_id)}">Log</button>
+        · <button class="del" data-del="${esc(r.source_id)}">✕</button></td></tr>`;
   }).join("")||`<tr><td colspan="10" class="muted">No sources yet — use the Import tab.</td></tr>`;
   $$("[data-run]",tb).forEach(b=>b.onclick=()=>startJob(b.dataset.run));
   $$("[data-del]",tb).forEach(b=>b.onclick=()=>delSource(b.dataset.del));
@@ -69,9 +75,9 @@ async function showHistory(sid){
   const {runs}=await api(`/api/sources/${sid}/history`);
   $("#historyTitle").textContent="History — "+(src?src.label:sid);
   $("#histTable tbody").innerHTML=runs.map(r=>
-    `<tr><td>${new Date(r.created_at*1000).toLocaleString()}</td>
-     <td><span class="pill ${r.status}">${r.status}</span></td>
-     <td>${r.score==null?"—":r.score}</td></tr>`).join("")
+    `<tr><td>${esc(new Date(r.created_at*1000).toLocaleString())}</td>
+     <td><span class="pill ${esc(r.status)}">${esc(r.status)}</span></td>
+     <td>${fmt(r.score)}</td></tr>`).join("")
     ||`<tr><td colspan="3" class="muted">No runs yet.</td></tr>`;
   $("#historyPanel").classList.remove("hidden");
   $("#historyPanel").scrollIntoView({behavior:"smooth"});
@@ -112,8 +118,8 @@ function handleEvent(ev){
     const line=document.createElement("div");
     line.className=ok?"ok":(ev.status==="SOURCE_REACHABLE"?"":"fail");
     line.textContent=`${ok?"✓":ev.status==="SOURCE_REACHABLE"?"~":"✕"} ${ev.name} · `+
-      `${fmt(r.height&&r.height+"p")} · ${fmt(r.avg_bitrate_kbps&&r.avg_bitrate_kbps+"k")} · `+
-      `${fmt(r.time_to_first_frame_s&&r.time_to_first_frame_s+"s")}`;
+      `${plain(r.height&&r.height+"p")} · ${plain(r.avg_bitrate_kbps&&r.avg_bitrate_kbps+"k")} · `+
+      `${plain(r.time_to_first_frame_s&&r.time_to_first_frame_s+"s")}`;
     log.prepend(line);
   }
   else if(ev.type==="job_paused"){setLiveStatus("paused");}
@@ -121,7 +127,7 @@ function handleEvent(ev){
   else if(ev.type==="job_done"||ev.type==="job_cancelled"){
     setLiveStatus(ev.type==="job_done"?"completed":"cancelled");
     $("#liveNow").textContent=ev.score!=null?("score "+ev.score):"";
-    toast(ev.type==="job_done"?`Done · score ${fmt(ev.score)}`:"Cancelled");
+    toast(ev.type==="job_done"?`Done · score ${plain(ev.score)}`:"Cancelled");
   }
   else if(ev.type==="__end__"){closeLive();}
 }
@@ -169,8 +175,8 @@ function gotoDashboard(){$$(".tab").find(t=>t.dataset.tab==="dashboard").click()
 /* ---------- compare ---------- */
 function renderComparePicker(){
   $("#cmpPick").innerHTML=STATE.sources.map(s=>
-    `<label><input type="checkbox" value="${s.source_id}"> ${s.label}
-      <span class="muted sm">(${s.status})</span></label>`).join("")
+    `<label><input type="checkbox" value="${esc(s.source_id)}"> ${esc(s.label)}
+      <span class="muted sm">(${esc(s.status)})</span></label>`).join("")
     ||`<span class="muted">Import and benchmark some sources first.</span>`;
   $$("#cmpPick input").forEach(cb=>cb.onchange=renderCompare);
 }
@@ -179,8 +185,8 @@ function renderCompare(){
   const chosen=STATE.sources.filter(s=>ids.includes(s.source_id));
   if(chosen.length<2){$("#cmpResult").classList.add("hidden");return;}
   const rows=[
-    ["Status",s=>s.status],["Score",s=>fmt(s.score)],
-    ["Channels",s=>s.channels_total],["Tested",s=>`${fmt(s.channels_ok)}/${fmt(s.channels_tested)}`],
+    ["Status",s=>fmt(s.status)],["Score",s=>fmt(s.score)],
+    ["Channels",s=>fmt(s.channels_total)],["Tested",s=>`${fmt(s.channels_ok)}/${fmt(s.channels_tested)}`],
     ["Startup (s)",s=>fmt((s.metrics||{}).avg_startup_s)],
     ["Bitrate (kbps)",s=>fmt((s.metrics||{}).avg_bitrate_kbps)],
     ["Resolution (p)",s=>fmt((s.metrics||{}).avg_resolution_p)],
@@ -188,11 +194,23 @@ function renderCompare(){
     ["Categories",s=>Object.keys(s.categories||{}).length],
     ["Languages",s=>Object.keys(s.languages||{}).length],
   ];
-  let html=`<thead><tr><th>Metric</th>${chosen.map(s=>`<th>${s.label}</th>`).join("")}</tr></thead><tbody>`;
-  html+=rows.map(([lbl,fn])=>`<tr><td>${lbl}</td>${chosen.map(s=>`<td>${fn(s)}</td>`).join("")}</tr>`).join("");
+  let html=`<thead><tr><th>Metric</th>${chosen.map(s=>`<th>${esc(s.label)}</th>`).join("")}</tr></thead><tbody>`;
+  html+=rows.map(([lbl,fn])=>`<tr><td>${esc(lbl)}</td>${chosen.map(s=>`<td>${fn(s)}</td>`).join("")}</tr>`).join("");
   html+="</tbody>";
   $("#cmpTable").innerHTML=html;$("#cmpResult").classList.remove("hidden");
 }
+
+/* ---------- paired devices ---------- */
+async function loadDevices(){
+  const {devices,current}=await api("/api/auth/devices");
+  $("#deviceTable tbody").innerHTML=devices.map(d=>
+    `<tr><td>${esc(d.name)}${d.id===current?" (this device)":""}</td>
+     <td>${esc(new Date(d.last_seen*1000).toLocaleString())}</td>
+     <td><button class="del" data-revoke="${esc(d.id)}">Revoke</button></td></tr>`).join("");
+  $$("[data-revoke]").forEach(b=>b.onclick=async()=>{
+    await api(`/api/auth/devices/${b.dataset.revoke}`,{method:"DELETE"});loadDevices();});
+}
+$$(".tab").find(t=>t.dataset.tab==="devices").addEventListener("click",loadDevices);
 
 $("#refreshBtn").onclick=load;
 $("#filterText").oninput=renderTable;

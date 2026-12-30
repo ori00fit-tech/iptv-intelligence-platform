@@ -62,7 +62,8 @@ def score_source(
         "avg_bitrate_kbps": bitrate,
         "avg_resolution_p": resolution,
         "avg_playback_errors": errors,
-        "reachable_ratio": round(len(reachable) / len(probes), 3) if probes else None,
+        "reachable_ratio": (round(len(reachable) / source.channels_tested, 3)
+                            if source.channels_tested else None),
     }
 
     # --- subscores ---

@@ -2,6 +2,27 @@
 
 All notable changes to IPTV Intelligence.
 
+## [Unreleased] — 0.2.1 phase 1: security
+
+### Security
+- Device pairing with a single-use PIN; expiring, revocable sessions.
+- Host, Origin and Sec-Fetch-Site validation; Content-Security-Policy.
+- Every FFmpeg connection goes through a local policy-enforcing proxy, which
+  covers redirects, playlist entries and DNS rebinding. Local files, other
+  protocols and option injection are refused.
+- URL import connects to the address it checked, with an overall deadline.
+- Stored XSS fixed. Credentials removed from API, SSE, logs and exports.
+- Upload limit, CSV formula protection, owner-only database and log files.
+
+### Changed
+- All API routes except `/api/health` and login need a paired session.
+- Private targets need an exact `IP:port` in `config.yaml`. Non-HTTP streams are
+  reported as `NOT_TESTED`. `/docs` is disabled.
+
+### Fixed
+- `python-multipart` was missing, so a clean install could not start.
+- SSE viewers could miss events sent while history was being replayed.
+
 ## [0.2.0] — 2026-12-30
 
 ### Added

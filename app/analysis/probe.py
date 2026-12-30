@@ -8,24 +8,43 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import time
 from typing import Optional
 
 from ..models import ProbeResult, TestStatus
+from ..net.policy import FetchError, NetworkPolicy, SSRFError, resolve_checked
+from ..net.safe_fetch import parse_http_url
+from ..redact import redact_text
+
+# FFmpeg must never open local files, pipes or raw sockets on behalf of a
+# playlist. "httpproxy" carries https through the egress proxy.
+_PROTOCOLS = "http,https,httpproxy,tcp,tls,crypto"
+_FORMATS = ("hls,dash,mpegts,mpeg,mov,mp4,flv,live_flv,matroska,webm,aac,mp3,"
+            "ac3,eac3,ogg,asf,webvtt")
 
 
-async def _run(cmd: list[str], timeout: float) -> tuple[int, bytes, bytes]:
+def _child_env(proxy_url: str) -> dict[str, str]:
+    env = {k: v for k, v in os.environ.items()
+           if not k.lower().endswith("_proxy") and k != "FFREPORT"}
+    env["http_proxy"] = proxy_url
+    return env
+
+
+async def _run(cmd: list[str], timeout: float, env: dict[str, str]) -> tuple[int, bytes, bytes]:
     proc = await asyncio.create_subprocess_exec(
         *cmd,
+        env=env,
+        stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
     )
     try:
         out, err = await asyncio.wait_for(proc.communicate(), timeout=timeout)
-    except asyncio.TimeoutError:
-        proc.kill()
-        await proc.wait()
-        raise
+    finally:
+        if proc.returncode is None:          # timeout or cancellation
+            proc.kill()
+            await proc.wait()
     return proc.returncode, out, err
 
 
@@ -46,13 +65,12 @@ def _parse_fps(rate: Optional[str]) -> Optional[float]:
     return round(n / d, 2)
 
 
-def _net_opts(url: str, timeout_seconds: float, user_agent: str) -> list[str]:
-    """HTTP-only input options. ffmpeg/ffprobe reject -user_agent/-rw_timeout
-    on non-HTTP inputs (local files, rtmp, etc.), so only add them for http(s)."""
-    if url.lower().startswith(("http://", "https://")):
-        return ["-user_agent", user_agent,
-                "-rw_timeout", str(int(timeout_seconds * 1_000_000))]
-    return []
+def _net_opts(timeout_seconds: float, user_agent: str, proxy_url: str) -> list[str]:
+    return ["-protocol_whitelist", _PROTOCOLS,
+            "-format_whitelist", _FORMATS,
+            "-http_proxy", proxy_url,
+            "-user_agent", user_agent,
+            "-rw_timeout", str(int(timeout_seconds * 1_000_000))]
 
 
 async def probe_stream(
@@ -61,23 +79,42 @@ async def probe_stream(
     sample_seconds: float = 8.0,
     timeout_seconds: float = 20.0,
     user_agent: str = "IPTV-Intelligence/1.0",
+    proxy_url: str,
+    policy: NetworkPolicy = NetworkPolicy(),
 ) -> ProbeResult:
-    """Measure one stream. Returns a ProbeResult with real values or an error."""
-    result = ProbeResult(url=url)
+    """Measure one stream. Returns a ProbeResult with real values or an error.
 
-    net = _net_opts(url, timeout_seconds, user_agent)
+    `proxy_url` must be a running EgressProxy: it enforces `policy` on every
+    connection. The check here only gives a clear message before launching.
+    """
+    result = ProbeResult(url=url)
+    try:
+        _, host, port = parse_http_url(url)
+        await asyncio.get_running_loop().run_in_executor(
+            None, resolve_checked, host, port, policy)
+    except SSRFError as e:
+        # Refused by our policy, so it says nothing about the source's quality.
+        result.error = f"Not tested: {e}"
+        return result
+    except FetchError as e:
+        result.status = TestStatus.TEST_FAILED
+        result.error = str(e)
+        return result
+
+    net = _net_opts(timeout_seconds, user_agent, proxy_url)
+    env = _child_env(proxy_url)
     ffprobe_cmd = [
         "ffprobe", "-v", "error",
         *net,
         "-print_format", "json",
         "-show_format", "-show_streams",
-        url,
+        "-i", url,
     ]
 
     # 1) ffprobe for container/codecs/resolution + time-to-first-response
     t0 = time.monotonic()
     try:
-        rc, out, err = await _run(ffprobe_cmd, timeout=timeout_seconds)
+        rc, out, err = await _run(ffprobe_cmd, timeout=timeout_seconds, env=env)
     except asyncio.TimeoutError:
         result.status = TestStatus.TEST_FAILED
         result.error = f"ffprobe timed out after {timeout_seconds}s"
@@ -91,7 +128,7 @@ async def probe_stream(
 
     if rc != 0:
         result.status = TestStatus.TEST_FAILED
-        result.error = (err.decode("utf-8", "replace").strip() or "ffprobe failed")[:300]
+        result.error = redact_text(err.decode("utf-8", "replace").strip() or "ffprobe failed")[:300]
         return result
 
     try:
@@ -127,14 +164,15 @@ async def probe_stream(
     # 2) Short ffmpeg read to confirm playable frames + catch decode errors.
     #    This gives a real "stream tested" result rather than just "reachable".
     ffmpeg_cmd = [
-        "ffmpeg", "-v", "error",
+        "ffmpeg", "-nostdin", "-v", "error",
         *net,
         "-t", str(sample_seconds),
         "-i", url,
         "-f", "null", "-",
     ]
     try:
-        rc2, _, err2 = await _run(ffmpeg_cmd, timeout=timeout_seconds + sample_seconds)
+        rc2, _, err2 = await _run(ffmpeg_cmd, timeout=timeout_seconds + sample_seconds,
+                                  env=env)
         err_text = err2.decode("utf-8", "replace")
         # Count decode/read errors as a rough stability signal.
         error_lines = [ln for ln in err_text.splitlines() if ln.strip()]
@@ -150,10 +188,10 @@ async def probe_stream(
             # ffprobe saw a valid video stream but the read sample failed:
             # reachable and described, but not a confirmed clean playback.
             result.status = TestStatus.SOURCE_REACHABLE
-            result.error = (err_text.strip() or "ffmpeg read failed")[:300]
+            result.error = redact_text(err_text.strip() or "ffmpeg read failed")[:300]
         else:
             result.status = TestStatus.TEST_FAILED
-            result.error = (err_text.strip() or "ffmpeg read failed")[:300]
+            result.error = redact_text(err_text.strip() or "ffmpeg read failed")[:300]
     except asyncio.TimeoutError:
         # Reachable and probed, but could not sustain a read sample.
         result.playback_errors = result.playback_errors or 0

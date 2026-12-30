@@ -11,8 +11,9 @@ See [CHANGELOG.md](CHANGELOG.md) for what's new in 0.2.0.
 > **Scope & ethics.** This tool does **not** connect to, authenticate against,
 > or enumerate shared Stalker/portal + MAC subscription lists. It benchmarks
 > streams you own or are explicitly authorized to test. It never fabricates
-> measurements, and it never writes MAC addresses, passwords or tokens to
-> disk or into reports. The offline inventory feature only parses a text list
+> measurements. Passwords, tokens, stream paths and MAC addresses are removed
+> from the API, dashboard, logs and reports. Imported stream URLs **are** kept
+> in the local database, unencrypted for now, because benchmarks need them. The offline inventory feature only parses a text list
 > you already have and shows it **masked** — it performs no network access.
 
 ---
@@ -60,6 +61,21 @@ Then open:
 - On this computer: **http://localhost:8000**
 - From your phone (same Wi-Fi): **http://<your-computer-LAN-IP>:8000**
   (find it with `ipconfig` on Windows or `ip addr` / `ifconfig` on macOS/Linux)
+
+Every device, including this computer, must be paired once with the PIN printed
+in the terminal. A PIN works for one device; the next one is then printed.
+
+## Security notes
+
+- Sessions last 30 days, or 7 days without use. Revoke a device in the
+  **Devices** tab, or all of them with `python run.py --revoke-all-devices`.
+- Traffic is plain HTTP unless you set `ssl_certfile` and `ssl_keyfile`. On
+  Wi-Fi you do not trust, others could capture the PIN or session cookie.
+- Do not expose the port to the internet or forward it on your router.
+- Private addresses are blocked for imports and streams. To test your own LAN
+  server, list its exact `IP:port` under `network` in `config.yaml`.
+- Only `http`/`https` streams are tested (not RTMP, RTSP or UDP), and system
+  proxy settings are ignored, so that every connection can be checked.
 
 A sample playlist of public test streams is in `samples/sample.m3u`.
 
@@ -124,7 +140,7 @@ iptv-intelligence/
 │  │  ├─ benchmark.py    async engine + JobControl (pause/resume/cancel)
 │  │  └─ scoring.py      weighted ranking + INCOMPLETE gate
 │  └─ static/            responsive dark dashboard (index.html, style.css, app.js)
-├─ tests/                pytest suite (21 tests)
+├─ tests/                pytest suite
 ├─ samples/              sample.m3u (public test streams)
 ├─ config.yaml
 ├─ requirements.txt
@@ -135,6 +151,7 @@ iptv-intelligence/
 ## Tests
 
 ```bash
+pip install -r requirements-dev.txt
 python -m pytest -q
 ```
 

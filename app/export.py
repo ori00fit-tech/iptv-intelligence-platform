@@ -1,5 +1,5 @@
-"""Export results to CSV, JSON and PDF. No credentials or MACs are ever
-written — only labels, metadata and measurements."""
+"""Export results to CSV, JSON and PDF. Input is redacted here as well as
+upstream, so credentials in URLs and MAC addresses never reach a report."""
 from __future__ import annotations
 
 import csv
@@ -14,12 +14,23 @@ from reportlab.lib.units import mm
 from reportlab.platypus import (SimpleDocTemplate, Paragraph, Spacer, Table,
                                 TableStyle)
 
+from .redact import sanitize
+
+
+def _csv_safe(value: Any) -> Any:
+    """Stop spreadsheets from running a text cell as a formula."""
+    if isinstance(value, str) and value.lstrip()[:1] in ("=", "+", "-", "@"):
+        return "'" + value
+    return value
+
 
 def to_json(results: list[dict[str, Any]]) -> str:
+    results = sanitize(results)
     return json.dumps({"sources": results}, indent=2, ensure_ascii=False)
 
 
 def to_csv(results: list[dict[str, Any]]) -> str:
+    results = sanitize(results)
     buf = io.StringIO()
     fields = ["rank", "label", "status", "score", "channels_total",
               "channels_tested", "channels_ok", "avg_startup_s",
@@ -30,7 +41,7 @@ def to_csv(results: list[dict[str, Any]]) -> str:
     for i, r in enumerate(results, 1):
         m = r.get("metrics", {})
         w.writerow({
-            "rank": i, "label": r.get("label"), "status": r.get("status"),
+            "rank": i, "label": _csv_safe(r.get("label")), "status": r.get("status"),
             "score": r.get("score"), "channels_total": r.get("channels_total"),
             "channels_tested": r.get("channels_tested"),
             "channels_ok": r.get("channels_ok"),
@@ -44,6 +55,7 @@ def to_csv(results: list[dict[str, Any]]) -> str:
 
 
 def to_pdf(results: list[dict[str, Any]]) -> bytes:
+    results = sanitize(results)
     buf = io.BytesIO()
     doc = SimpleDocTemplate(buf, pagesize=A4, title="IPTV Intelligence Report",
                             leftMargin=18 * mm, rightMargin=18 * mm,

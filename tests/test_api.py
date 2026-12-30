@@ -9,13 +9,9 @@ app running under uvicorn.
 import time
 
 import pytest
-from fastapi.testclient import TestClient
 
 import app.analysis.benchmark as bench
-from app.main import app
 from app.models import ProbeResult, TestStatus
-
-client = TestClient(app)
 
 M3U_FAKE = ("#EXTM3U\n"
             "#EXTINF:-1 group-title=\"News\",A\n/tmp/no-such-a.mp4\n"
@@ -24,7 +20,7 @@ M3U_FAKE = ("#EXTM3U\n"
 
 @pytest.fixture()
 def fast_probe(monkeypatch):
-    async def fake(ch, cfg):
+    async def fake(ch, cfg, *_):
         return ProbeResult(url=ch.url, status=TestStatus.STREAM_TESTED,
                            time_to_first_frame_s=1.2, avg_bitrate_kbps=6000,
                            width=1920, height=1080, fps=50.0,
@@ -33,7 +29,7 @@ def fast_probe(monkeypatch):
     monkeypatch.setattr(bench, "_probe_with_retries", fake)
 
 
-def test_import_then_live_job_completes(fast_probe):
+def test_import_then_live_job_completes(client, fast_probe):
     r = client.post("/api/sources/import",
                     data={"label": "Job Test", "playlist_text": M3U_FAKE})
     sid = r.json()["source_id"]
@@ -63,14 +59,14 @@ def test_import_then_live_job_completes(fast_probe):
     client.delete(f"/api/sources/{sid}")
 
 
-def test_url_import_blocks_metadata_endpoint():
+def test_url_import_blocks_metadata_endpoint(client):
     r = client.post("/api/sources/import_url",
                     data={"label": "bad", "url": "http://169.254.169.254/latest/"})
     assert r.status_code == 400
     assert "Blocked" in r.json()["detail"] or "Fetch failed" in r.json()["detail"]
 
 
-def test_url_import_rejects_non_http_scheme():
+def test_url_import_rejects_non_http_scheme(client):
     r = client.post("/api/sources/import_url",
                     data={"label": "bad", "url": "file:///etc/passwd"})
     assert r.status_code == 400

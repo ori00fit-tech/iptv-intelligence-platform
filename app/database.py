@@ -1,5 +1,8 @@
-"""SQLite persistence. Sensitive values are never stored in plaintext here —
-only playlist/stream metadata and measurements."""
+"""SQLite persistence.
+
+NOTE: channel URLs are stored as imported, including any credentials in them,
+because benchmarks need them. They are not encrypted yet; the file is readable
+by its owner only, and every output path redacts them (see redact.py)."""
 from __future__ import annotations
 
 import json
@@ -7,6 +10,8 @@ import sqlite3
 import time
 from pathlib import Path
 from typing import Any, Optional
+
+from .config import restrict_to_owner
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS sources (
@@ -40,10 +45,15 @@ class DB:
     def __init__(self, path: str | Path):
         self.path = str(path)
         self._conn = sqlite3.connect(self.path, check_same_thread=False)
+        restrict_to_owner(Path(self.path))
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA foreign_keys=ON")
         self._conn.executescript(_SCHEMA)
         self._conn.commit()
+
+    @property
+    def connection(self) -> sqlite3.Connection:
+        return self._conn
 
     # --- sources ---
     def add_source(self, sid: str, label: str, kind: str,

@@ -6,6 +6,24 @@ server:
   host: "0.0.0.0"          # 0.0.0.0 lets you reach the dashboard from your phone on the same LAN
   port: 8000
 
+  # Optional HTTPS (recommended on shared Wi-Fi). Both files are required.
+  # ssl_certfile: "certs/cert.pem"
+  # ssl_keyfile: "certs/key.pem"
+
+security:
+  session_days: 30           # a paired device must pair again after this long
+  idle_days: 7               # ...or after this long without being used
+  max_upload_mb: 10
+  # IP addresses and localhost always work. List any other name you use to
+  # open the dashboard, e.g. "mypc.local".
+  allowed_hosts: []
+
+network:
+  # Private/internal destinations are blocked. To test a server inside your own
+  # network, set this to true AND list its exact IP:port. Ranges are refused.
+  allow_private_targets: false
+  allowed_private_targets: []        # e.g. ["192.168.1.50:8080"]
+
 database:
   path: "data/iptv_intelligence.db"
 

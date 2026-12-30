@@ -5,6 +5,8 @@ from dataclasses import dataclass, field, asdict
 from enum import Enum
 from typing import Any, Optional
 
+from .redact import sanitize
+
 
 class TestStatus(str, Enum):
     """Explicit, never-fabricated result states (from the project spec)."""
@@ -36,6 +38,7 @@ class ProbeResult:
     """Raw measurement from a single stream probe. No fabrication: every
     numeric field stays None unless actually measured by ffprobe/ffmpeg."""
     url: str
+    name: Optional[str] = None
     status: TestStatus = TestStatus.NOT_TESTED
     time_to_first_frame_s: Optional[float] = None
     avg_bitrate_kbps: Optional[float] = None
@@ -50,9 +53,10 @@ class ProbeResult:
     error: Optional[str] = None
 
     def to_dict(self) -> dict[str, Any]:
+        """Serialized form with credentials removed (stored and displayed)."""
         d = asdict(self)
         d["status"] = self.status.value
-        return d
+        return sanitize(d)
 
 
 @dataclass

@@ -2,11 +2,15 @@
 from __future__ import annotations
 
 import logging
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import yaml
+
+from .net.policy import NetworkPolicy
+from .redact import RedactingFormatter
 
 _ROOT = Path(__file__).resolve().parent.parent
 
@@ -36,6 +40,14 @@ class ScoringConfig:
 
 
 @dataclass
+class SecurityConfig:
+    session_days: float = 30.0
+    idle_days: float = 7.0
+    allowed_hosts: list[str] = field(default_factory=list)
+    max_upload_bytes: int = 10 * 1024 * 1024
+
+
+@dataclass
 class Config:
     host: str = "0.0.0.0"
     port: int = 8000
@@ -45,6 +57,10 @@ class Config:
     log_level: str = "INFO"
     log_file: Path = _ROOT / "data" / "iptv_intelligence.log"
     mask_sensitive: bool = True
+    security: SecurityConfig = field(default_factory=SecurityConfig)
+    network: NetworkPolicy = field(default_factory=NetworkPolicy)
+    ssl_certfile: str | None = None
+    ssl_keyfile: str | None = None
 
 
 def _resolve(path_str: str) -> Path:
@@ -54,6 +70,7 @@ def _resolve(path_str: str) -> Path:
 
 def load_config(path: str | Path | None = None) -> Config:
     """Load config.yaml, falling back to defaults for missing keys."""
+    path = path or os.environ.get("IPTV_INTELLIGENCE_CONFIG")
     cfg_path = Path(path) if path else _ROOT / "config.yaml"
     raw: dict[str, Any] = {}
     if cfg_path.exists():
@@ -65,6 +82,11 @@ def load_config(path: str | Path | None = None) -> Config:
     scoring = raw.get("scoring", {})
     logcfg = raw.get("logging", {})
     privacy = raw.get("privacy", {})
+    sec = raw.get("security") or {}
+    net = raw.get("network") or {}
+    allow_private = net.get("allow_private_targets", False)
+    if not isinstance(allow_private, bool):
+        raise ValueError("network.allow_private_targets must be true or false")
 
     cfg = Config(
         host=server.get("host", "0.0.0.0"),
@@ -85,6 +107,16 @@ def load_config(path: str | Path | None = None) -> Config:
         log_level=logcfg.get("level", "INFO"),
         log_file=_resolve(logcfg.get("file", "data/iptv_intelligence.log")),
         mask_sensitive=bool(privacy.get("mask_sensitive", True)),
+        security=SecurityConfig(
+            session_days=float(sec.get("session_days", 30)),
+            idle_days=float(sec.get("idle_days", 7)),
+            allowed_hosts=[str(h) for h in (sec.get("allowed_hosts") or [])],
+            max_upload_bytes=int(float(sec.get("max_upload_mb", 10)) * 1024 * 1024),
+        ),
+        network=NetworkPolicy.from_config(
+            allow_private, net.get("allowed_private_targets") or []),
+        ssl_certfile=server.get("ssl_certfile"),
+        ssl_keyfile=server.get("ssl_keyfile"),
     )
     cfg.scoring.validate()
     cfg.db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -92,14 +124,20 @@ def load_config(path: str | Path | None = None) -> Config:
     return cfg
 
 
+def restrict_to_owner(path: Path) -> None:
+    """Owner-only file permissions (POSIX; Windows relies on the profile ACL)."""
+    if os.name == "posix":
+        os.chmod(path, 0o600)
+
+
 def setup_logging(cfg: Config) -> logging.Logger:
     logger = logging.getLogger("iptv_intelligence")
     if logger.handlers:
         return logger
     logger.setLevel(getattr(logging, cfg.log_level.upper(), logging.INFO))
-    fmt = logging.Formatter(
+    fmt = RedactingFormatter(logging.Formatter(
         "%(asctime)s | %(levelname)-7s | %(name)s | %(message)s"
-    )
+    ))
     sh = logging.StreamHandler()
     sh.setFormatter(fmt)
     logger.addHandler(sh)
@@ -107,6 +145,7 @@ def setup_logging(cfg: Config) -> logging.Logger:
         fh = logging.FileHandler(cfg.log_file, encoding="utf-8")
         fh.setFormatter(fmt)
         logger.addHandler(fh)
+        restrict_to_owner(cfg.log_file)
     except OSError:
         pass
     return logger

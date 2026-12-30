@@ -1,6 +1,7 @@
 """Orchestration: import -> categorize -> benchmark -> score -> persist."""
 from __future__ import annotations
 
+import asyncio
 import json
 import uuid
 from typing import Any, Optional
@@ -11,6 +12,7 @@ from .database import DB
 from .models import Channel, ProbeResult, SourceResult, TestStatus
 from .parsers.m3u import parse_m3u_text, deduplicate
 from .net.safe_fetch import fetch_text
+from .redact import sanitize
 from .analysis.benchmark import benchmark_channels
 from .analysis.scoring import score_source
 
@@ -40,14 +42,15 @@ def import_playlist(db: DB, label: str, m3u_text: str) -> dict[str, Any]:
     return _store_import(db, label, "m3u", parse_m3u_text(m3u_text))
 
 
-def import_playlist_from_url(db: DB, cfg: Config, label: str, url: str,
-                             *, allow_private: bool = False) -> dict[str, Any]:
+async def import_playlist_from_url(db: DB, cfg: Config, label: str,
+                                   url: str) -> dict[str, Any]:
     """Fetch an authorized playlist URL (SSRF-protected) and import it."""
-    text = fetch_text(
+    text = await asyncio.to_thread(
+        fetch_text,
         url,
         max_bytes=8 * 1024 * 1024,
         timeout=cfg.benchmark.timeout_seconds,
-        allow_private=allow_private,
+        policy=cfg.network,
         user_agent=cfg.benchmark.user_agent,
     )
     result = _store_import(db, label, "m3u_url", parse_m3u_text(text))
@@ -88,7 +91,8 @@ async def run_benchmark(db: DB, cfg: Config, sid: str,
     if not db.get_source(sid):
         raise KeyError(f"source {sid} not found")
     channels = channels_for(db, sid)
-    probes = await benchmark_channels(channels, cfg.benchmark, sample_size=sample_size)
+    probes = await benchmark_channels(channels, cfg.benchmark, sample_size=sample_size,
+                                      policy=cfg.network)
     return build_and_store_result(db, cfg, sid, probes)
 
 
@@ -136,7 +140,7 @@ def dashboard_data(db: DB) -> dict[str, Any]:
         "best_arabic": _best_by_language(scored, ("Arabic", "Moroccan")),
         "best_movies_series": _best_by_category(scored, ("Movies", "Series")),
     }
-    return {"summary": summary, "sources": ranked}
+    return sanitize({"summary": summary, "sources": ranked})
 
 
 def _rank_dicts(results: list[dict[str, Any]]) -> list[dict[str, Any]]:

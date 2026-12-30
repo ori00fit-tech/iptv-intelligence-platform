@@ -7,16 +7,26 @@ that connects slightly late still replays everything from the start.
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 import uuid
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from .analysis.benchmark import JobControl, benchmark_stream
 from .config import Config
 from .database import DB
+from .redact import sanitize
 from .service import build_and_store_result, channels_for
 
 _END = {"type": "__end__"}
+_FINISHED = ("completed", "cancelled", "failed")
+MAX_ACTIVE_JOBS = 2
+MAX_KEPT_JOBS = 20
+HEARTBEAT_SECONDS = 5.0
+
+
+class TooManyJobs(Exception):
+    pass
 
 
 class Job:
@@ -47,6 +57,8 @@ class JobManager:
         return self.jobs.get(job_id)
 
     async def _emit(self, job: Job, event: dict) -> None:
+        if event is not _END:
+            event = sanitize(event)
         job.history.append(event)
         for q in list(job.subscribers):
             await q.put(event)
@@ -54,6 +66,11 @@ class JobManager:
     def start(self, source_id: str, sample_size: Optional[int]) -> Job:
         if not self.db.get_source(source_id):
             raise KeyError(f"source {source_id} not found")
+        if sum(j.status not in _FINISHED for j in self.jobs.values()) >= MAX_ACTIVE_JOBS:
+            raise TooManyJobs("Too many benchmarks are running. Wait or cancel one.")
+        for old in [j.id for j in self.jobs.values()
+                    if j.status in _FINISHED][:-MAX_KEPT_JOBS]:
+            del self.jobs[old]
         job = Job(source_id, sample_size)
         self.jobs[job.id] = job
         job.task = asyncio.create_task(self._run(job))
@@ -71,7 +88,7 @@ class JobManager:
 
             probes = await benchmark_stream(
                 channels, self.cfg.benchmark, job.control, emit,
-                sample_size=job.sample_size,
+                sample_size=job.sample_size, policy=self.cfg.network,
             )
             if job.control.cancelled:
                 job.status = "cancelled"
@@ -122,30 +139,34 @@ class JobManager:
         job.control.cancel()
         return True
 
-    async def subscribe(self, job: Job):
-        """Async generator of SSE-formatted strings: replays history, then
-        streams live events until the terminal sentinel."""
+    async def subscribe(self, job: Job, authorized: Callable[[], bool] = lambda: True):
+        """Yield SSE strings: buffered history, then live events to the end.
+
+        The queue is registered in the same step as the history snapshot, so no
+        event can fall between the two. `authorized` is re-checked before each
+        send and on every heartbeat, so revoking a device ends its stream.
+        """
         q: asyncio.Queue = asyncio.Queue()
-        # Replay buffered history first.
-        for ev in list(job.history):
-            if ev is _END:
-                continue
-            yield _sse(ev)
-        if job.status in ("completed", "cancelled", "failed"):
-            yield _sse({"type": "__end__"})
-            return
+        for ev in job.history:
+            q.put_nowait(ev)
         job.subscribers.add(q)
         try:
             while True:
-                ev = await q.get()
-                if ev is _END:
-                    yield _sse({"type": "__end__"})
-                    break
+                try:
+                    ev = await asyncio.wait_for(q.get(), HEARTBEAT_SECONDS)
+                except asyncio.TimeoutError:
+                    ev = None
+                if not authorized():
+                    return
+                if ev is None:
+                    yield ": keep-alive\n\n"
+                    continue
                 yield _sse(ev)
+                if ev is _END:
+                    return
         finally:
             job.subscribers.discard(q)
 
 
 def _sse(event: dict) -> str:
-    import json
     return f"data: {json.dumps(event, ensure_ascii=False)}\n\n"

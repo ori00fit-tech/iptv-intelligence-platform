@@ -21,6 +21,7 @@
   <button class="tab active" data-tab="dashboard">Dashboard</button>
   <button class="tab" data-tab="import">Import</button>
   <button class="tab" data-tab="compare">Compare</button>
+  <button class="tab" data-tab="devices">Devices</button>
 </nav>
 
 <!-- Live benchmark panel (hidden until a job runs) -->
@@ -129,6 +130,17 @@
     <div class="panel hidden" id="cmpResult">
       <div class="panel-head"><h2>Comparison</h2></div>
       <div class="table-wrap"><table id="cmpTable"></table></div>
+    </div>
+  </section>
+
+  <!-- DEVICES -->
+  <section class="view hidden" id="view-devices">
+    <div class="panel">
+      <div class="panel-head"><h2>Paired devices</h2></div>
+      <div class="table-wrap"><table id="deviceTable"><thead><tr>
+        <th>Device</th><th>Last used</th><th></th></tr></thead><tbody></tbody></table></div>
+      <p class="hint form">To add a device, open this address on it and enter the
+        PIN shown in the window where the app is running.</p>
     </div>
   </section>
 </main>

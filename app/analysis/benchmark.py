@@ -6,7 +6,10 @@ import logging
 from typing import Awaitable, Callable, Iterable, Optional
 
 from ..config import BenchmarkConfig
+from ..redact import redact_text
 from ..models import Channel, ProbeResult, TestStatus
+from ..net.egress import EgressProxy
+from ..net.policy import NetworkPolicy
 from .probe import probe_stream
 
 logger = logging.getLogger("iptv_intelligence")
@@ -41,7 +44,8 @@ class JobControl:
         await self._resume.wait()
 
 
-async def _probe_with_retries(ch: Channel, cfg: BenchmarkConfig) -> ProbeResult:
+async def _probe_with_retries(ch: Channel, cfg: BenchmarkConfig, proxy_url: str,
+                              policy: NetworkPolicy) -> ProbeResult:
     attempts = cfg.retries + 1
     res = ProbeResult(url=ch.url, status=TestStatus.NOT_TESTED)
     for attempt in range(attempts):
@@ -51,14 +55,17 @@ async def _probe_with_retries(ch: Channel, cfg: BenchmarkConfig) -> ProbeResult:
                 sample_seconds=cfg.sample_seconds,
                 timeout_seconds=cfg.timeout_seconds,
                 user_agent=cfg.user_agent,
+                proxy_url=proxy_url,
+                policy=policy,
             )
         except Exception as exc:  # never crash the batch
             res = ProbeResult(url=ch.url, status=TestStatus.TEST_FAILED,
-                              error=str(exc)[:300])
-        if res.status in (TestStatus.STREAM_TESTED, TestStatus.SOURCE_REACHABLE):
+                              error=redact_text(str(exc))[:300])
+        if res.status != TestStatus.TEST_FAILED:
             break
         if attempt < attempts - 1:
             await asyncio.sleep(cfg.retry_backoff_seconds)
+    res.name = ch.name
     return res
 
 
@@ -72,6 +79,7 @@ async def benchmark_stream(
     emit: EventCb,
     *,
     sample_size: Optional[int] = None,
+    policy: NetworkPolicy = NetworkPolicy(),
 ) -> list[ProbeResult]:
     """Probe channels with bounded concurrency, emitting live events and
     honoring pause/resume/cancel. Returns the probes completed before any
@@ -98,7 +106,7 @@ async def benchmark_stream(
                 return
             await emit({"type": "channel_start", "index": index,
                         "name": ch.name, "category": ch.category})
-            res = await _probe_with_retries(ch, cfg)
+            res = await _probe_with_retries(ch, cfg, proxy.url, policy)
             async with lock:
                 done += 1
                 if res.status == TestStatus.STREAM_TESTED:
@@ -112,7 +120,8 @@ async def benchmark_stream(
             })
 
     await emit({"type": "job_start", "total": total})
-    await asyncio.gather(*[worker(i, c) for i, c in enumerate(chans)])
+    async with EgressProxy(policy) as proxy:
+        await asyncio.gather(*[worker(i, c) for i, c in enumerate(chans)])
     return results
 
 
@@ -121,6 +130,7 @@ async def benchmark_channels(
     cfg: BenchmarkConfig,
     *,
     sample_size: Optional[int] = None,
+    policy: NetworkPolicy = NetworkPolicy(),
     progress=None,
 ) -> list[ProbeResult]:
     """Simple (non-streaming) batch benchmark — retained for internal use."""
@@ -134,5 +144,6 @@ async def benchmark_channels(
             if progress:
                 await progress(done, ev["total"])
 
-    return await benchmark_stream(channels, cfg, control, emit, sample_size=sample_size)
+    return await benchmark_stream(channels, cfg, control, emit,
+                                  sample_size=sample_size, policy=policy)
 
