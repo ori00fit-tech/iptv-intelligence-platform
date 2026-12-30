@@ -1,0 +1,44 @@
+# IPTV Intelligence — configuration
+# All analysis runs locally. The app never connects to the shared Stalker
+# portal/MAC list; it only benchmarks streams you own or are authorized to test.
+
+server:
+  host: "0.0.0.0"          # 0.0.0.0 lets you reach the dashboard from your phone on the same LAN
+  port: 8000
+
+database:
+  path: "data/iptv_intelligence.db"
+
+benchmark:
+  # Controlled playback probing. Keep these conservative to avoid hammering
+  # any source and to respect rate limits.
+  sample_seconds: 8          # how long ffprobe reads each stream
+  timeout_seconds: 20        # hard timeout per stream
+  max_concurrency: 4         # max simultaneous probes
+  retries: 1                 # retry attempts per stream on failure
+  retry_backoff_seconds: 2
+  user_agent: "IPTV-Intelligence/1.0 (+local media QA)"
+
+scoring:
+  # Weighted ranking. Weights must sum to 1.0 (validated at load time).
+  weights:
+    source_reliability: 0.15     # reachable, low error rate
+    stream_startup: 0.20         # time to first frame
+    bitrate: 0.20                # measured average bitrate
+    resolution: 0.15             # measured vertical resolution
+    stability: 0.20              # buffering / interruptions / packet issues
+    coverage: 0.10               # channel + language breadth
+  # Reference points used to normalize raw metrics to 0..1
+  references:
+    startup_good_s: 1.5          # <= this scores ~1.0
+    startup_bad_s: 8.0           # >= this scores ~0.0
+    bitrate_good_kbps: 8000      # >= this scores ~1.0
+    bitrate_floor_kbps: 500      # <= this scores ~0.0
+    resolution_good_p: 1080      # >= this scores ~1.0
+
+logging:
+  level: "INFO"
+  file: "data/iptv_intelligence.log"
+
+privacy:
+  mask_sensitive: true           # mask MAC addresses / credentials in all output

@@ -1,0 +1,9 @@
+#EXTM3U
+#EXTINF:-1 tvg-id="bbb" group-title="Movies" tvg-language="English",Big Buck Bunny (test)
+https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8
+#EXTINF:-1 group-title="Documentaries" tvg-language="English",Sintel (test)
+https://bitdash-a.akamaihd.net/content/sintel/hls/playlist.m3u8
+#EXTINF:-1 group-title="News" tvg-country="FR" tvg-language="French",Demo News FR
+https://demo.unified-streaming.com/k8s/features/stable/video/tears-of-steel/tears-of-steel.ism/.m3u8
+#EXTINF:-1 group-title="Sports" tvg-language="English",Apple Sample (test)
+https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_fmp4/master.m3u8

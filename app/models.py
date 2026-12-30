@@ -1,0 +1,78 @@
+"""Shared data models and status enums."""
+from __future__ import annotations
+
+from dataclasses import dataclass, field, asdict
+from enum import Enum
+from typing import Any, Optional
+
+
+class TestStatus(str, Enum):
+    """Explicit, never-fabricated result states (from the project spec)."""
+    NOT_TESTED = "NOT_TESTED"
+    SOURCE_REACHABLE = "SOURCE_REACHABLE"
+    STREAM_TESTED = "STREAM_TESTED"
+    EXPIRED = "EXPIRED"
+    TEST_FAILED = "TEST_FAILED"
+    INCOMPLETE = "INCOMPLETE"       # critical measurements missing -> no score
+
+
+@dataclass
+class Channel:
+    name: str
+    url: str
+    category: str = "Uncategorized"
+    country: Optional[str] = None
+    language: Optional[str] = None
+    tvg_id: Optional[str] = None
+    logo: Optional[str] = None
+    group_title: Optional[str] = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class ProbeResult:
+    """Raw measurement from a single stream probe. No fabrication: every
+    numeric field stays None unless actually measured by ffprobe/ffmpeg."""
+    url: str
+    status: TestStatus = TestStatus.NOT_TESTED
+    time_to_first_frame_s: Optional[float] = None
+    avg_bitrate_kbps: Optional[float] = None
+    width: Optional[int] = None
+    height: Optional[int] = None
+    fps: Optional[float] = None
+    video_codec: Optional[str] = None
+    audio_codec: Optional[str] = None
+    container: Optional[str] = None
+    buffering_events: Optional[int] = None
+    playback_errors: Optional[int] = None
+    error: Optional[str] = None
+
+    def to_dict(self) -> dict[str, Any]:
+        d = asdict(self)
+        d["status"] = self.status.value
+        return d
+
+
+@dataclass
+class SourceResult:
+    """Aggregated result + score for one source (playlist / authorized feed)."""
+    source_id: str
+    label: str
+    status: TestStatus = TestStatus.NOT_TESTED
+    channels_total: int = 0
+    channels_tested: int = 0
+    channels_ok: int = 0
+    categories: dict[str, int] = field(default_factory=dict)
+    languages: dict[str, int] = field(default_factory=dict)
+    countries: dict[str, int] = field(default_factory=dict)
+    metrics: dict[str, Optional[float]] = field(default_factory=dict)
+    subscores: dict[str, float] = field(default_factory=dict)
+    score: Optional[float] = None
+    notes: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        d = asdict(self)
+        d["status"] = self.status.value
+        return d

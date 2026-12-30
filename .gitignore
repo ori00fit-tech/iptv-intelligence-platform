@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+.venv/
+data/
+samples/local_test.mp4
+*.log
+.DS_Store

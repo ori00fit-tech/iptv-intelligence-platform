@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>IPTV Intelligence</title>
+<link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+<header class="topbar">
+  <div class="brand"><span class="dot"></span> IPTV <strong>Intelligence</strong>
+    <span class="tag">v0.2 · local media-QA</span></div>
+  <div class="actions">
+    <a class="btn ghost sm" href="/api/export?format=csv">CSV</a>
+    <a class="btn ghost sm" href="/api/export?format=json">JSON</a>
+    <a class="btn ghost sm" href="/api/export?format=pdf">PDF</a>
+  </div>
+</header>
+
+<nav class="tabs">
+  <button class="tab active" data-tab="dashboard">Dashboard</button>
+  <button class="tab" data-tab="import">Import</button>
+  <button class="tab" data-tab="compare">Compare</button>
+</nav>
+
+<!-- Live benchmark panel (hidden until a job runs) -->
+<section id="livePanel" class="live hidden">
+  <div class="live-head">
+    <div>
+      <strong id="liveLabel">Benchmark</strong>
+      <span id="liveStatus" class="pill NOT_TESTED">pending</span>
+    </div>
+    <div class="live-ctrls">
+      <button class="btn sm" id="pauseBtn">Pause</button>
+      <button class="btn sm ghost" id="resumeBtn">Resume</button>
+      <button class="btn sm danger" id="cancelBtn">Cancel</button>
+    </div>
+  </div>
+  <div class="bar"><div id="liveBar" class="bar-fill"></div></div>
+  <div class="live-meta">
+    <span id="liveCount">0 / 0</span>
+    <span id="liveNow" class="muted"></span>
+  </div>
+  <div id="liveLog" class="live-log"></div>
+</section>
+
+<main>
+  <!-- DASHBOARD -->
+  <section class="view" id="view-dashboard">
+    <div class="cards" id="summaryCards"></div>
+    <div class="panel">
+      <div class="panel-head">
+        <h2>Sources &amp; ranking</h2>
+        <div class="filters">
+          <input id="filterText" placeholder="Search…" />
+          <select id="sortBy">
+            <option value="score">Score</option>
+            <option value="avg_startup_s">Startup</option>
+            <option value="avg_bitrate_kbps">Bitrate</option>
+            <option value="channels_total">Channels</option>
+          </select>
+          <button class="btn sm" id="refreshBtn">↻</button>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table id="ranking">
+          <thead><tr>
+            <th>#</th><th>Source</th><th>Status</th><th>Score</th><th>Tested</th>
+            <th>Startup</th><th>Bitrate</th><th>Res</th><th>Err</th><th></th>
+          </tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </div>
+    <div class="panel hidden" id="historyPanel">
+      <div class="panel-head"><h2 id="historyTitle">History</h2>
+        <button class="btn sm ghost" id="histClose">Close</button></div>
+      <div class="table-wrap"><table id="histTable"><thead><tr>
+        <th>When</th><th>Status</th><th>Score</th></tr></thead><tbody></tbody></table></div>
+    </div>
+  </section>
+
+  <!-- IMPORT -->
+  <section class="view hidden" id="view-import">
+    <div class="panel">
+      <div class="panel-head"><h2>Import from URL (authorized)</h2></div>
+      <form id="urlForm" class="form">
+        <label>Label<input name="label" placeholder="e.g. My server HD" required /></label>
+        <label>Playlist URL
+          <input name="url" placeholder="https://your-authorized-host/playlist.m3u8" required /></label>
+        <button class="btn" type="submit">Fetch &amp; import</button>
+        <p class="hint">Blocks localhost, private, link-local &amp; internal
+          addresses (SSRF-safe). Import only sources you own or may use.</p>
+      </form>
+    </div>
+    <div class="panel">
+      <div class="panel-head"><h2>Import M3U (paste / file)</h2></div>
+      <form id="importForm" class="form">
+        <label>Label<input name="label" placeholder="e.g. My home M3U" required /></label>
+        <label>Paste M3U / M3U8
+          <textarea name="playlist_text" rows="4"
+            placeholder="#EXTM3U&#10;#EXTINF:-1 group-title=&quot;News&quot;,BBC&#10;http://your-authorized-source/stream.m3u8"></textarea></label>
+        <label>…or upload a file
+          <input type="file" name="file" accept=".m3u,.m3u8,.txt" /></label>
+        <button class="btn" type="submit">Import</button>
+        <p class="hint">Only import streams you own or are authorized to test.</p>
+      </form>
+    </div>
+    <div class="panel">
+      <div class="panel-head"><h2>Offline inventory (masked)</h2></div>
+      <form id="invForm" class="form">
+        <label>Paste a portal/MAC list
+          <textarea name="text" rows="4"
+            placeholder="Offline parsing only — nothing is contacted, MACs are masked."></textarea></label>
+        <button class="btn ghost" type="submit">Analyze offline</button>
+        <p class="hint">No portal is contacted and no account is validated.</p>
+      </form>
+      <pre id="invOut" class="out hidden"></pre>
+    </div>
+  </section>
+
+  <!-- COMPARE -->
+  <section class="view hidden" id="view-compare">
+    <div class="panel">
+      <div class="panel-head"><h2>Select sources to compare</h2>
+        <span class="muted sm">pick 2–3</span></div>
+      <div id="cmpPick" class="cmp-pick"></div>
+    </div>
+    <div class="panel hidden" id="cmpResult">
+      <div class="panel-head"><h2>Comparison</h2></div>
+      <div class="table-wrap"><table id="cmpTable"></table></div>
+    </div>
+  </section>
+</main>
+
+<div class="sample-field">
+  <label class="inline muted sm">Sample size per run
+    <input type="number" id="sampleSize" value="10" min="1" /></label>
+</div>
+
+<div id="toast" class="toast"></div>
+<script src="/static/app.js"></script>
+</body>
+</html>
