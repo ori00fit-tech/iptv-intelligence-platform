@@ -22,6 +22,8 @@ class Trial:
     media_s: float = 0.0
     connect_s: Optional[float] = None
     startup_s: Optional[float] = None
+    ttfb_s: Optional[float] = None          # first request -> first media packet
+    decode_delay_s: Optional[float] = None  # first media packet -> first decoded frame
     bitrate_kbps: Optional[float] = None
     stalls: Optional[int] = None
     stall_ratio: Optional[float] = None

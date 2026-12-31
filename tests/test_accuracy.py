@@ -225,6 +225,11 @@ def test_joining_in_the_middle_of_a_long_gop(serve, media, tmp_path):
     assert live.startup_s == pytest.approx(3.0, abs=0.7)     # when the keyframe arrives
     assert (live.height, live.decode_errors, live.stalls) == (360, 0, 0)
     assert live.media_s > 7.5            # media before the keyframe counts too
+    # FFmpeg holds the copied lead-in until a keyframe, so the wait for usable
+    # media (ttfb) dominates and decoding the first frame is quick.
+    assert live.decode_delay_s < 1.0
+    assert live.ttfb_s > 1.5
+    assert live.ttfb_s + live.decode_delay_s == pytest.approx(live.startup_s, abs=0.01)
     t = trial(serve(folder=tmp_path).base + "/mid.ts")
     assert t.complete and t.height == 360 and t.audio_codec == "aac"
     assert (t.decode_errors, t.interruptions, t.stalls) == (0, 0, 0)
@@ -444,3 +449,34 @@ def test_corrupted_middle_is_reported_honestly(serve, media):
     assert t.complete                                 # video still decodes
     assert (t.decode_errors or 0) > 0 or (t.interruptions or 0) > 0   # damage is reported
     assert t.bitrate_kbps is None or t.bitrate_kbps > 0              # never fabricated
+
+
+# --- A3.1: startup broken into waiting (TTFB) and decoding ---
+
+def test_startup_splits_into_ttfb_and_decode(serve, media):
+    folder, _ = media
+    t = trial(serve({"/s.m3u8": delayed(folder / "s.m3u8", 1.0)}, folder).base + "/s.m3u8")
+    assert t.complete and t.startup_s is not None
+    assert t.ttfb_s + t.decode_delay_s == pytest.approx(t.startup_s, abs=0.01)  # sum to startup
+    assert t.ttfb_s >= 0.9                       # the 1 s before any media is TTFB, not decoding
+    assert 0 <= t.decode_delay_s < 0.8           # decoding the first frame is the small remainder
+    assert t.ttfb_s >= (t.connect_s or 0)        # connecting is part of the wait for the first byte
+
+
+def test_startup_breakdown_is_unknown_for_audio_only(serve, media):
+    folder, _ = media
+    t = trial(serve(folder=folder).base + "/audio.ts")
+    assert t.complete and t.startup_s is None
+    assert t.ttfb_s is None and t.decode_delay_s is None
+
+
+def test_startup_breakdown_is_combined():
+    cfg = BenchmarkConfig(repeats=2, min_valid_repeats=2, sample_seconds=4)
+    common = dict(media_s=4, complete=True, bitrate_kbps=1000, stalls=0, stall_ratio=0.0,
+                  interruptions=0, decode_errors=0, width=640, height=360)
+    ts = [Trial(startup_s=1.0, ttfb_s=0.7, decode_delay_s=0.3, **common),
+          Trial(startup_s=1.2, ttfb_s=0.9, decode_delay_s=0.3, **common)]
+    r = ProbeResult(url="x")
+    combine_trials(r, ts, cfg)
+    assert r.ttfb_s == pytest.approx(0.8) and r.decode_delay_s == pytest.approx(0.3)
+    assert r.stats["ttfb_s"]["median"] == pytest.approx(0.8)

@@ -270,6 +270,11 @@ def _evaluate(trial: Trial, cap: _Capture, cfg: BenchmarkConfig, proxy: EgressPr
     if has_video:
         if cap.first_frame_at is not None and proxy.first_request_at is not None:
             trial.startup_s = round(cap.first_frame_at - proxy.first_request_at, 3)
+            # Split that wait into waiting for media, then decoding it. The two
+            # are derived from timestamps already captured; they sum to startup.
+            first_packet_at = min(p.arrived for ps in cap.packets.values() for p in ps)
+            trial.ttfb_s = round(max(0.0, first_packet_at - proxy.first_request_at), 3)
+            trial.decode_delay_s = round(max(0.0, cap.first_frame_at - first_packet_at), 3)
         else:
             trial.unknown["startup"] = "no video frame could be decoded"
         if cap.size:
@@ -364,6 +369,8 @@ def combine_trials(result: ProbeResult, trials: list[Trial], cfg: BenchmarkConfi
 
     result.connect_s = collect("connect", "connect_s")
     result.time_to_first_frame_s = collect("startup", "startup_s")
+    result.ttfb_s = collect("startup", "ttfb_s")
+    result.decode_delay_s = collect("startup", "decode_delay_s")
     result.avg_bitrate_kbps = collect("bitrate", "bitrate_kbps")
     height = collect("resolution", "height")
     if height is not None:

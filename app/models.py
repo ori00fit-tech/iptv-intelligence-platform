@@ -45,6 +45,8 @@ class ProbeResult:
     status: TestStatus = TestStatus.NOT_TESTED
     connect_s: Optional[float] = None               # DNS + TCP connect
     time_to_first_frame_s: Optional[float] = None
+    ttfb_s: Optional[float] = None                   # first request -> first media packet
+    decode_delay_s: Optional[float] = None           # first media packet -> first frame
     avg_bitrate_kbps: Optional[float] = None
     width: Optional[int] = None
     height: Optional[int] = None
