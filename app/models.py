@@ -57,6 +57,8 @@ class ProbeResult:
     # Per-repeat averages, so they can be fractional.
     buffering_events: Optional[float] = None        # stalls of a simulated player
     rebuffer_ratio: Optional[float] = None          # share of time spent stalled
+    longest_stall_s: Optional[float] = None         # the single longest stall
+    recoveries: Optional[float] = None              # stalls the player recovered from
     interruptions: Optional[float] = None           # missing media / broken transfer
     playback_errors: Optional[float] = None         # decode errors
     repeats_done: int = 0

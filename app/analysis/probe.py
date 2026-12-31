@@ -298,10 +298,12 @@ def _evaluate(trial: Trial, cap: _Capture, cfg: BenchmarkConfig, proxy: EgressPr
     # FFmpeg prints the very last packet only when it exits, so that packet's
     # arrival time is unknown.
     arrivals = timeline[:-1] if finished and len(timeline) > 1 else timeline
-    trial.stalls, trial.stall_ratio = simulate_player(
+    played = simulate_player(
         arrivals, ended_at, finished, min(cfg.playback_buffer_seconds, cfg.sample_seconds / 2))
+    trial.stalls, trial.stall_ratio = played.count, played.ratio
+    trial.longest_stall_s, trial.recoveries = played.longest_s, played.recoveries
     if trial.stalls and cap.cpu_ratio is not None and cap.cpu_ratio >= _CPU_LIMIT:
-        trial.stalls = trial.stall_ratio = None
+        trial.stalls = trial.stall_ratio = trial.longest_stall_s = trial.recoveries = None
         trial.unknown["stability"] = "this computer was too busy to measure stalls"
     cut = finished and trial.media_s < cfg.sample_seconds * 0.95 and cap.network_error_after_start
     trial.interruptions = gaps + int(cut)
@@ -379,6 +381,8 @@ def combine_trials(result: ProbeResult, trials: list[Trial], cfg: BenchmarkConfi
     # Means, not medians: a stall in one repeat out of three must still count.
     result.buffering_events = collect("stability", "stalls", fmean)
     result.rebuffer_ratio = collect("stability", "stall_ratio", fmean)
+    result.longest_stall_s = collect("stability", "longest_stall_s", max)
+    result.recoveries = collect("stability", "recoveries", fmean)
     result.interruptions = collect("stability", "interruptions", fmean)
     result.playback_errors = collect("stability", "decode_errors", fmean)
     for t in trials:

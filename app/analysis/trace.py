@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from statistics import median, stdev
-from typing import Any, Optional
+from typing import Any, NamedTuple, Optional
 
 _JITTER_S = 0.05
 
@@ -27,6 +27,8 @@ class Trial:
     bitrate_kbps: Optional[float] = None
     stalls: Optional[int] = None
     stall_ratio: Optional[float] = None
+    longest_stall_s: Optional[float] = None
+    recoveries: Optional[int] = None
     interruptions: Optional[int] = None
     decode_errors: Optional[int] = None
     fps: Optional[float] = None
@@ -69,20 +71,29 @@ def media_timeline(packets: list[Packet]) -> tuple[list[tuple[float, float]], in
     return out, gaps
 
 
+class Stalls(NamedTuple):
+    count: int
+    ratio: float            # share of time spent stalled
+    longest_s: float        # the single longest stall
+    recoveries: int         # stalls the player recovered from (resumed playing)
+
+
 def simulate_player(timeline: list[tuple[float, float]], ended_at: float,
-                    finished: bool, buffer_s: float) -> tuple[int, float]:
+                    finished: bool, buffer_s: float) -> Stalls:
     """Replay the arrivals through a player with a `buffer_s` second buffer.
 
     It starts once the buffer is full, or `buffer_s` seconds after the first
     packet at the latest, so a slow beginning cannot hide a stall. After a
-    stall it waits for a full buffer. Returns (stalls, share of time stalled).
+    stall it waits for a full buffer. Returns the count and share of time
+    stalled, plus the longest single stall and how many stalls it recovered
+    from. The count and ratio are computed exactly as before.
     """
     if not timeline:
         raise ValueError("empty timeline")
     playing = started = False
     start_by = timeline[0][0] + buffer_s
-    pos = media = clock = stalled = 0.0
-    stalls = 0
+    pos = media = clock = stalled = longest = 0.0
+    stalls = recoveries = 0
     stall_from: Optional[float] = None
 
     def advance(now: float) -> None:
@@ -105,14 +116,19 @@ def simulate_player(timeline: list[tuple[float, float]], ended_at: float,
         if not playing and media - pos >= buffer_s - _JITTER_S:
             playing = started = True
             if stall_from is not None:
-                stalled += arrived - stall_from
+                this_stall = arrived - stall_from
+                stalled += this_stall
+                longest = max(longest, this_stall)
+                recoveries += 1
                 stall_from = None
     if not finished:                    # the stream dried up: keep waiting
         advance(ended_at)
         clock = ended_at
-    if stall_from is not None:
-        stalled += max(0.0, clock - stall_from)
-    return stalls, round(stalled / (stalled + media), 4)
+    if stall_from is not None:          # a stall the player never recovered from
+        tail = max(0.0, clock - stall_from)
+        stalled += tail
+        longest = max(longest, tail)
+    return Stalls(stalls, round(stalled / (stalled + media), 4), round(longest, 4), recoveries)
 
 
 def summarize(values: list[float]) -> dict[str, Any]:

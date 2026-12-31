@@ -131,6 +131,8 @@ def test_known_stall_is_measured(serve, media):
     t = trial(serve({"/s2.ts": delayed(folder / "s2.ts", 5.5)}, folder).base + "/s.m3u8")
     assert t.stalls == 1
     assert t.stall_ratio == pytest.approx(1.5 / (1.5 + 8), abs=0.03)
+    assert t.recoveries == 1                               # it resumed after the stall
+    assert 0.8 < t.longest_stall_s < 2.5                   # the one stall, ~1.5 s
 
 
 @pytest.mark.parametrize("speed,stalls", [(1.0, False), (0.6, True)])
@@ -139,21 +141,27 @@ def test_live_pacing(serve, media, speed, stalls):
     t = trial(serve({"/live": paced(folder / "all.ts", speed)}).base + "/live")
     if stalls:                              # 8 s of media needs about 13.3 s
         assert t.stalls >= 1 and 0.2 < t.stall_ratio < 0.45
+        assert t.recoveries >= 1 and t.longest_stall_s > 0   # it kept recovering
         assert t.startup_s < 2.5             # not the 8 s FFmpeg takes by default
     else:
         assert (t.stalls, t.stall_ratio) == (0, 0.0)
+        assert (t.recoveries, t.longest_stall_s) == (0, 0.0)
         assert t.startup_s < 1.0
 
 
 def test_simulated_player_edge_cases():
     burst = [(0.0, 2.0), (0.1, 8.0)]
-    assert simulate_player(burst, 0.1, True, 2) == (0, 0.0)
+    assert simulate_player(burst, 0.1, True, 2) == (0, 0.0, 0.0, 0)
     # Only 1 s arrives, then nothing for 6 s: starts at 2, dry at 3, resumes at 6.
-    n, ratio = simulate_player([(0.0, 1.0), (6.0, 9.0)], 6.0, True, 2)
-    assert n == 1 and ratio == pytest.approx(3 / (3 + 9), abs=0.001)
+    s = simulate_player([(0.0, 1.0), (6.0, 9.0)], 6.0, True, 2)
+    assert s.count == 1 and s.ratio == pytest.approx(3 / (3 + 9), abs=0.001)
+    assert s.recoveries == 1 and s.longest_s == pytest.approx(3.0, abs=0.001)  # recovered at t=6
     # The stream dries up after 2 s and is abandoned at t=10.
-    n, ratio = simulate_player([(0.0, 2.0)], 10.0, False, 2)
-    assert n == 1 and ratio == pytest.approx(8 / 10)
+    s = simulate_player([(0.0, 2.0)], 10.0, False, 2)
+    assert s.count == 1 and s.ratio == pytest.approx(8 / 10)
+    assert s.recoveries == 0 and s.longest_s == pytest.approx(8.0)  # never recovered
+
+
 
 
 # --- interruptions / errors ---
@@ -249,18 +257,22 @@ def test_media_timeline_gaps_and_resets():
 
 def good(**kw):
     return Trial(**{**dict(media_s=8, startup_s=1.0, bitrate_kbps=5000, height=720, width=1280,
-                           connect_s=.1, stalls=0, stall_ratio=0.0, interruptions=0,
-                           decode_errors=0, complete=True), **kw})
+                           connect_s=.1, stalls=0, stall_ratio=0.0, longest_stall_s=0.0,
+                           recoveries=0, interruptions=0, decode_errors=0, complete=True), **kw})
 
 
 def test_repeats_are_combined():
     cfg = BenchmarkConfig(repeats=3, min_valid_repeats=2)
     r = ProbeResult(url="x")
-    combine_trials(r, [good(startup_s=1.0), good(startup_s=9.0, stalls=3, stall_ratio=.3),
+    combine_trials(r, [good(startup_s=1.0),
+                       good(startup_s=9.0, stalls=3, stall_ratio=.3, longest_stall_s=2.0,
+                            recoveries=2),
                        good(startup_s=1.2)], cfg)
     assert r.time_to_first_frame_s == 1.2                    # median ignores one outlier
     assert r.stats["startup_s"] == {"n": 3, "median": 1.2, "min": 1.0, "max": 9.0, "stdev": 4.562}
     assert r.rebuffer_ratio == pytest.approx(0.1)            # but a stall still counts
+    assert r.longest_stall_s == 2.0                          # the worst single stall, not averaged
+    assert r.recoveries == pytest.approx(2 / 3, abs=1e-3)    # averaged across repeats
     assert (r.status, r.repeats_ok) == (TestStatus.STREAM_TESTED, 3)
 
 
