@@ -160,6 +160,19 @@
       <button class="btn sm ghost hidden" id="verMore">Show more</button>
     </div>
     <div class="panel">
+      <div class="panel-head"><h2>Playlist of the best channels</h2></div>
+      <form id="m3uForm" class="form">
+        <label>Channels<select name="favorites"><option value="">Every channel with a score</option>
+          <option value="1">★ Favorites</option></select></label>
+        <label>Lowest score
+          <input type="number" name="min_score" value="50" min="0" max="100" inputmode="numeric" required /></label>
+        <button class="btn" type="submit">Create playlist…</button>
+        <p class="hint">An M3U file for your player, with the best version of each channel.</p>
+        <p class="hint warn">The file contains your subscription's passwords. Whoever has it can use
+          your subscription.</p>
+      </form>
+    </div>
+    <div class="panel">
       <div class="panel-head"><h2>Select sources to compare</h2>
         <span class="muted sm">pick 2–3</span></div>
       <div id="cmpPick" class="cmp-pick"></div>

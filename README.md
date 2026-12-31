@@ -1,4 +1,4 @@
-# IPTV Intelligence `v0.2.1`
+# IPTV Intelligence `v0.3.0`
 
 A **local-first** IPTV and streaming-quality analysis platform. It imports
 playlists you own or are authorized to test, measures real stream quality with
@@ -13,7 +13,9 @@ can open from your computer **and your phone** on the same network.
 > or enumerate shared Stalker/portal + MAC subscription lists. It benchmarks
 > streams you own or are explicitly authorized to test. It never fabricates
 > measurements. Passwords, tokens, stream paths and MAC addresses are removed
-> from the API, dashboard, logs and reports. Imported stream URLs **are** kept
+> from the API, dashboard, logs and reports. The one exception is the playlist of
+> the best channels, which a player could not use otherwise; it is made only after
+> you confirm. Imported stream URLs **are** kept
 > in the local database, encrypted, because benchmarks need them.
 > The offline inventory feature only parses a text list you already have and shows it **masked** — it performs no network access.
 
@@ -30,9 +32,13 @@ can open from your computer **and your phone** on the same network.
 | Live progress | **Real-time SSE** per-channel events with **pause / resume / cancel** and a progress bar |
 | Concurrency | **Strict concurrency limit, timeouts, repeats**; sample spread over the whole playlist |
 | Ranking | **Weighted 0–100 score**; sources without enough measurements are marked `INCOMPLETE` (no fabricated score); best overall / sports / movies-series / Arabic / fastest / most stable |
+| Channels | Test one channel, a category, favorites, a search or what was never tested; a **score with a confidence level** for each channel |
+| Versions | The HD, 4K and backup versions of a channel from all sources side by side, with **the best one and why** |
+| Over time | Better, worse, slower or faster than before, and weak hours, only when it is unlikely to be chance |
+| Playlist updates | Give a source its newer playlist without losing its history |
 | Dashboard | Responsive dark UI (**desktop + phone**) with tabs, search/sort, **run history** and side-by-side **comparison** |
 | Offline inventory | Masked, network-free parsing of a portal/MAC dump (record count, duplicate portals, expiry status) |
-| Export | **CSV, JSON, PDF** reports — no secrets included |
+| Export | **CSV, JSON, PDF** reports — no secrets included. **M3U** of the best channels — **contains your credentials** |
 
 ## Result states (never fabricated)
 
@@ -98,6 +104,36 @@ A score needs startup, bitrate, resolution **and** stability on at least 70% of
 the sampled channels, and on at least 3 channels (or all of them, for smaller
 playlists). Otherwise the source is `INCOMPLETE` and gets **no** score.
 
+## Channel scores
+
+| Component | Weight |
+|-----------|--------|
+| Stability | 40% |
+| Stream startup | 25% |
+| Resolution | 20% |
+| Average bitrate | 15% |
+
+The result is multiplied by the share of attempts that played. It uses the newest
+20 tests of the last 30 days. Settings: `scoring.channel` in `config.yaml`.
+
+| Confidence | Needs |
+|------------|-------|
+| no score | fewer than 2 tests, or missing measurements |
+| low | 2 tests |
+| medium | 3 tests, at least an hour apart |
+| high | 6 tests, at least an hour apart, one of them in the last 7 days |
+
+- Results of chosen channels never change the source's own score, since hand-picked
+  channels say nothing about the rest.
+- Versions of a channel are found by name. Names that only might be the same, such
+  as `AR| News 1` and `News 1`, are a question to you. Every answer can be undone.
+- When versions are ordered, 5 points are taken off a low-confidence score and 2 off
+  a medium one.
+- "Over time" compares the last 7 days with up to 90 days before, and needs tests at
+  4 separate times in each. A change must be at least 10 points, or 0.5 s and 25%
+  for startup.
+- If your own connection fails during a test, the channels are marked as failed.
+
 ## How it measures
 
 Each channel is played 3 times for 8 seconds, over one connection at a time.
@@ -140,7 +176,7 @@ Wi-Fi unencrypted, so prefer the computer itself. **A forgotten passphrase canno
 be recovered.** Backups never include paired devices.
 
 Restoring replaces everything, after saving the current data in `data/backups/`.
-Those safety copies need this computer's key. They still contain sources you later
+One is also saved before each playlist update. Safety copies need this computer's key. They still contain sources you later
 delete permanently, so remove old ones you no longer need.
 
 **Upgrading from v0.2.0** encrypts the existing database at the first start, after
@@ -162,14 +198,19 @@ to get a trusted result. Stored results can never be edited, by design.
 |--------|------|---------|
 | GET | `/api/dashboard` | Summary + ranked sources |
 | GET | `/api/sources` | List imported sources |
-| POST | `/api/sources/import` | Import playlist (`label`, `playlist_text` or `file`) |
+| POST | `/api/sources/import` | Import playlist (`label`, `playlist_text` or `file`), or update one (`source_id`, `confirm`) |
 | POST | `/api/sources/import_url` | Import from URL (`label`, `url`) — SSRF-protected |
-| POST | `/api/sources/{id}/benchmark` | Start a **live** benchmark job → returns `job_id` |
+| POST | `/api/sources/{id}/benchmark` | Start a **live** benchmark job → returns `job_id`. Optional: `sample_size`, `select` (conditions as for channels, or `channel_id`) |
 | POST | `/api/sources/{id}/benchmark/sync` | Blocking benchmark (no live progress) |
 | GET | `/api/jobs/{id}` | Job snapshot (+ result when finished) |
 | GET | `/api/jobs/{id}/events` | **SSE** live event stream |
 | POST | `/api/jobs/{id}/pause\|resume\|cancel` | Control a running job |
-| GET | `/api/sources/{id}/channels` | Channels for a source |
+| GET | `/api/sources/{id}/channels` | Channels with scores (`group`, `category`, `search`, `favorites`, `untried`, `sort=score`, `limit`, `offset`) |
+| PUT | `/api/sources/{id}/channels/{channel}/favorite` | Mark a favorite (`on`) |
+| PUT | `/api/sources/{id}/channels/{channel}/separate` | Take a channel out of its versions (`on`) |
+| GET | `/api/sources/{id}/trend`, `/api/sources/{id}/channels/{channel}/trend` | Changes over time |
+| GET | `/api/versions?search=&show=all\|favorites\|similar` | Versions of each channel, best first |
+| PUT | `/api/versions/answer` | Whether two names are the same channel (`pair`, `same`) |
 | GET | `/api/sources/{id}/history?limit=&offset=` | Past results with their `trust` |
 | GET | `/api/sources/{id}/history/{run}` | One past result, channel by channel |
 | DELETE | `/api/sources/{id}` | Archive a source (results are kept) |
@@ -180,6 +221,8 @@ to get a trusted result. Stored results can never be edited, by design.
 | POST | `/api/restore` | Replace all data (`file`, `passphrase`) |
 | POST | `/api/inventory` | Offline masked inventory (`text` or `file`) |
 | GET | `/api/export?format=csv\|json\|pdf` | Download report |
+| GET | `/api/export/playlist?favorites=&min_score=` | How many channels the playlist would hold |
+| POST | `/api/export/playlist` | M3U **with credentials** (`confirm: true`, `favorites`, `min_score`) |
 
 ## Project layout
 
@@ -198,7 +241,11 @@ iptv-intelligence/
 │  ├─ redact.py          removes credentials from every output
 │  ├─ models.py          data models + result states
 │  ├─ categorize.py      content/country/language classification
-│  ├─ export.py          CSV / JSON / PDF
+│  ├─ selection.py       which channels to list or test
+│  ├─ matching.py        old and new channels of an updated playlist
+│  ├─ names.py           which channel, and which version, a name means
+│  ├─ versions.py        versions of one channel, and the best of them
+│  ├─ export.py          CSV / JSON / PDF, and the M3U
 │  ├─ net/
 │  │  ├─ policy.py       which addresses may be contacted
 │  │  ├─ egress.py       local proxy that checks every FFmpeg connection
@@ -210,7 +257,9 @@ iptv-intelligence/
 │  │  ├─ probe.py        plays a stream with FFmpeg and combines repeats
 │  │  ├─ trace.py        packet trace -> bitrate, gaps, stalls
 │  │  ├─ benchmark.py    async engine + JobControl (pause/resume/cancel)
-│  │  └─ scoring.py      weighted ranking + INCOMPLETE gate
+│  │  ├─ scoring.py      weighted ranking + INCOMPLETE gate
+│  │  ├─ channels.py     score and confidence of one channel
+│  │  └─ trends.py       changes over time
 │  └─ static/            responsive dark dashboard (index.html, style.css, app.js)
 ├─ docs/                 installation, network security
 ├─ tests/                pytest suite

@@ -25,7 +25,7 @@ from .parsers.inventory import parse_inventory_text
 from .redact import install_log_redaction, sanitize
 from .security import SecurityMiddleware, session_token
 from .selection import Selection
-from .service import (NeedsConfirmation, dashboard_data, fetch_playlist, import_playlist,
+from .service import (NeedsConfirmation, best_channels, best_playlist, dashboard_data, fetch_playlist, import_playlist,
                       list_channels, list_versions, run_benchmark, trend)
 
 _STATIC = Path(__file__).resolve().parent / "static"
@@ -476,6 +476,25 @@ async def api_export(format: str = "json") -> Response:
                         headers={"Content-Disposition":
                                  "attachment; filename=iptv_report.pdf"})
     raise HTTPException(400, "format must be json, csv or pdf")
+
+
+@app.get("/api/export/playlist")
+async def api_playlist_preview(favorites: bool = False,
+                               min_score: float = Query(50, ge=0, le=100)) -> dict:
+    """What the playlist would hold. No addresses."""
+    chosen = await asyncio.to_thread(best_channels, db, cfg, favorites, min_score)
+    labels = {s["id"]: s["label"] for s in db.list_sources()}
+    return sanitize({"channels": sum(map(len, chosen.values())),
+                     "sources": sorted(labels[s] for s in chosen if s in labels)})
+
+
+@app.post("/api/export/playlist")
+async def api_playlist(confirm: Literal[True] = Body(...), favorites: bool = Body(False),
+                       min_score: float = Body(50, ge=0, le=100)) -> Response:
+    """The only route that returns stream addresses, and so credentials."""
+    text = await asyncio.to_thread(best_playlist, db, cfg, favorites, min_score)
+    return Response(text, media_type="audio/x-mpegurl", headers={
+        "Content-Disposition": "attachment; filename=best-channels.m3u8"})
 
 
 # Serve static assets (js/css)

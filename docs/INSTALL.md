@@ -45,7 +45,7 @@ Next time: `source .venv/bin/activate && python run.py`
 The window shows something like this:
 
 ```
-IPTV Intelligence 0.2.1  (Ctrl+C to stop)
+IPTV Intelligence 0.3.0  (Ctrl+C to stop)
   This computer: http://localhost:8000
   Same Wi-Fi:    http://192.168.1.20:8000
 
@@ -69,6 +69,26 @@ that work.
 
 Settings lists every paired device; revoke one that is lost. Other devices with a
 modern browser work the same way, but only Chromium is tested.
+
+## Finding your best channels
+
+1. Dashboard → **Channels**: press ☆ on the ones you watch, choose **Favorites**, then
+   **Test**. A channel needs 2 tests for a score, better at different times of the day.
+2. **Compare**: see which version of a channel is best. Answer **Same** or
+   **Different** where the app asks.
+3. Compare → **Create playlist…** makes an M3U file for your player. It contains your
+   subscription's passwords, so keep it private.
+
+When your provider sends a new list, choose **Update: …** in Import. That keeps the history.
+
+## Updating from v0.2.1
+
+1. In **Settings**, download a backup. Stop the old version.
+2. Extract the new ZIP to a **new** folder and copy the old `data` folder into it.
+3. Use the new `config.yaml`, with your own changes. Install and start as above.
+
+Results, paired devices and the encryption key are kept. "Best sports" and similar stay
+empty until such channels have been tested again.
 
 ## Updating from v0.2.0
 

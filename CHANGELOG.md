@@ -2,7 +2,14 @@
 
 All notable changes to IPTV Intelligence.
 
-## [Unreleased] — 0.3.0
+## [0.3.0] — 2026-12-31
+
+Which version of a channel is the best one, and is it getting worse?
+
+### Updating from 0.2.1
+- A verified safety copy is saved at the first start; results are not changed.
+- "Best sports", "Best Arabic" and "Best movies/series" are empty until such
+  channels have been tested again.
 
 ### Added
 - A source can be given a newer playlist (Import → "Update: …"). Channels are
@@ -24,12 +31,19 @@ All notable changes to IPTV Intelligence.
 - Changes over time, for a channel ("Over time") and a source ("History"): better
   or worse than before, slower or faster to start, and weak hours of the day. A
   change is reported only when it is large and unlikely to be chance.
+- An M3U playlist with the best version of each channel (Compare → "Create
+  playlist…"). It contains the subscription's credentials, so it is made only
+  after a confirmation. All other outputs stay free of them.
 - Favorite channels. They survive playlist updates and are part of backups.
 
 ### Fixed
 - "Best sports", "Best Arabic" and "Best movies/series" named the best source that
   *has* such channels, even if none were tested. They now use only tested channels
   of that kind, with the same minimum as any score.
+
+### Changed
+- `GET /api/sources/{id}/channels` no longer returns the (redacted) `url`.
+- FastAPI 0.115 or later is needed.
 
 ## [0.2.1] — 2026-12-31
 

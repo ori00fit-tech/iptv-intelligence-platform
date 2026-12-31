@@ -61,6 +61,22 @@ def to_csv(results: list[dict[str, Any]]) -> str:
     return buf.getvalue()
 
 
+def to_m3u(channels: list[dict[str, Any]]) -> str:
+    """A playlist for a player. The one output that is NOT redacted: callers
+    must have the user's confirmation."""
+    def clean(text: Any) -> str:          # one line, and no quote inside an attribute
+        return " ".join("".join(c if c.isprintable() else " " for c in str(text or "")).split())
+    lines = ["#EXTM3U"]
+    for c in channels:
+        url = c["url"] or ""
+        if not url.lower().startswith(("http://", "https://")) or any(
+                not ch.isprintable() or ch.isspace() for ch in url):
+            continue
+        title = clean(c["category"]).replace('"', "'")
+        lines += [f'#EXTINF:-1 group-title="{title}",{clean(c["name"])}', url]
+    return "\n".join(lines) + "\n"
+
+
 def to_pdf(results: list[dict[str, Any]]) -> bytes:
     results = sanitize(results)
     buf = io.BytesIO()

@@ -487,6 +487,13 @@ class DB:
                     "SELECT id,name,group_title FROM channels WHERE source_id=?"
                     " AND id NOT IN (SELECT channel_id FROM removed_channels) ORDER BY id", (sid,))]
 
+    def channels_by_id(self, sid: str, ids: list[int]) -> dict[int, dict[str, Any]]:
+        """Complete channels, addresses included. Only for making a playlist."""
+        rows = self._conn.execute(
+            "SELECT * FROM channels WHERE source_id=? AND id IN (SELECT value FROM json_each(?))",
+            (sid, json.dumps(ids))).fetchall()
+        return {r["id"]: _convert(self.cipher, "channels", dict(r), seal=False) for r in rows}
+
     def update_channels(self, sid: str, old: list[dict[str, Any]], new: list[dict[str, Any]],
                         ids: list[Optional[int]], meta: dict[str, Any]) -> dict[str, int]:
         """Replace a source's playlist. `ids` says which old channel each new one

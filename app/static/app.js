@@ -479,8 +479,13 @@ async function loadDevices(){
 $$(".tab").find(t=>t.dataset.tab==="devices").addEventListener("click",loadDevices);
 
 /* ---------- backup ---------- */
-if(location.protocol!=="https:"&&!["localhost","127.0.0.1","[::1]"].includes(location.hostname))
-  $("#plainHttp").classList.remove("hidden");
+const PLAIN=location.protocol!=="https:"&&!["localhost","127.0.0.1","[::1]"].includes(location.hostname);
+function save(blob,r){
+  const a=document.createElement("a");a.href=URL.createObjectURL(blob);
+  a.download=r.headers.get("Content-Disposition").split("filename=")[1];a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),60000);
+}
+if(PLAIN)$("#plainHttp").classList.remove("hidden");
 async function busy(form,work){
   const b=$("button",form);b.disabled=true;
   try{await work();}catch(e){toast(why(e));}
@@ -491,9 +496,20 @@ $("#backupForm").onsubmit=e=>{e.preventDefault();const f=e.target,d=new FormData
   busy(f,async()=>{
     const r=await request("/api/backup",{method:"POST",headers:{"Content-Type":"application/json"},
       body:JSON.stringify({passphrase:d.get("passphrase")})});
-    const a=document.createElement("a");a.href=URL.createObjectURL(await r.blob());
-    a.download=r.headers.get("Content-Disposition").split("filename=")[1];a.click();
-    setTimeout(()=>URL.revokeObjectURL(a.href),60000);f.reset();toast("Backup downloaded");
+    save(await r.blob(),r);f.reset();toast("Backup downloaded");
+  });};
+$("#m3uForm").onsubmit=e=>{e.preventDefault();const f=e.target,d=new FormData(f);
+  const favorites=!!d.get("favorites"),min_score=Number(d.get("min_score"));
+  busy(f,async()=>{
+    const p=await api("/api/export/playlist?"+new URLSearchParams({favorites,min_score}));
+    if(!p.channels)return toast("No channel has such a score yet. A score needs at least 2 tests.");
+    if(!confirm(`${p.channels} channels from: ${p.sources.join(", ")}\n\nThe file will contain the passwords `+
+      "of these subscriptions in readable form. Keep it private and never share it."+
+      (PLAIN?"\n\nThis connection is not encrypted, so on Wi-Fi you do not trust others could read it. "+
+        "Safer: do this on the computer itself.":"")))return;
+    const r=await request("/api/export/playlist",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({confirm:true,favorites,min_score})});
+    save(await r.blob(),r);toast("Playlist downloaded");
   });};
 $("#restoreForm").onsubmit=e=>{e.preventDefault();const f=e.target;
   if(!confirm("Replace all current sources and results with this backup?"))return;

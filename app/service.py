@@ -6,9 +6,11 @@ import json
 import time
 import uuid
 from collections import defaultdict
+from dataclasses import dataclass, field
 from statistics import mean
 from typing import Any, Optional
 
+from . import export
 from .categorize import classify_all, tally
 from .config import Config
 from .database import DB
@@ -232,28 +234,74 @@ def trend(db: DB, cfg: Config, sid: str, channel_id: Optional[int] = None) -> di
     }
 
 
+@dataclass
+class _Names:
+    """The current channels of all sources, by what their names say. A member
+    is (source id, channel id, name, marks)."""
+    items: list = field(default_factory=list)             # as versions.group() takes them
+    taken_out: dict = field(default_factory=lambda: defaultdict(list))
+    unnamed: list = field(default_factory=list)
+    favorites: set[int] = field(default_factory=set)
+    labels: dict[str, str] = field(default_factory=dict)
+
+
+def _read_names(db: DB) -> _Names:
+    out, apart = _Names(), db.separate_ids()
+    for s in db.list_sources():
+        out.labels[s["id"]] = s["label"]
+        out.favorites |= db.favorite_ids(s["id"])
+        for cid, name, title in db.channel_names(s["id"]):
+            named = parse(name, title)
+            member = (s["id"], cid, name, named.marks)
+            if named.identity is None:
+                out.unnamed.append(member)
+            elif cid in apart:
+                out.taken_out[named.identity].append(member)
+            else:
+                out.items.append((member, named.identity, named.loose))
+    return out
+
+
+def best_channels(db: DB, cfg: Config, favorites_only: bool = False,
+                  min_score: float = 50) -> dict[str, list[int]]:
+    """Source id -> channel ids: the best version of every channel that scored
+    at least `min_score`. Channels without a score are left out."""
+    names = _read_names(db)
+    groups = [g.members for g in group(names.items, db.name_decisions())]
+    groups += [[m] for m in names.unnamed] + [[m] for ms in names.taken_out.values() for m in ms]
+    scores = {sid: channel_scores(db, cfg, sid) for sid in names.labels}
+    out: dict[str, list[int]] = defaultdict(list)
+    for members in groups:
+        if favorites_only and not any(m[1] in names.favorites for m in members):
+            continue
+        scored = [{"at": m, "quality": q} for m in members
+                  if (q := scores[m[0]].get(m[1])) and q["score"] is not None]
+        if scored:
+            best = order(scored)[0]
+            if best["quality"]["score"] >= max(min_score, 0.1):       # 0: never played
+                out[best["at"][0]].append(best["at"][1])
+    return dict(out)
+
+
+def best_playlist(db: DB, cfg: Config, favorites_only: bool = False,
+                  min_score: float = 50) -> str:
+    """An M3U of the best channels. It contains the real addresses, and with
+    them the subscription's credentials, or a player could not use it."""
+    chosen = best_channels(db, cfg, favorites_only, min_score)
+    channels = [c for sid, ids in chosen.items() for c in db.channels_by_id(sid, ids).values()]
+    channels.sort(key=lambda c: ((c["category"] or "").casefold(), (c["name"] or "").casefold()))
+    return export.to_m3u(channels)
+
+
 def list_versions(db: DB, cfg: Config, search: str = "", show: str = "all",
                   limit: int = 25, offset: int = 0) -> dict[str, Any]:
     """Channels that exist in several versions, over all sources, best first.
     `show`: all, favorites, or similar (names the user has not judged yet)."""
-    items, taken_out = [], defaultdict(list)
-    apart, decisions, favorites = db.separate_ids(), db.name_decisions(), set()
-    labels = {}
-    for s in db.list_sources():
-        labels[s["id"]] = s["label"]
-        favorites |= db.favorite_ids(s["id"])
-        for cid, name, title in db.channel_names(s["id"]):
-            named = parse(name, title)
-            if named.identity is None:
-                continue
-            member = (s["id"], cid, name, named.marks)
-            if cid in apart:
-                taken_out[named.identity].append(member)
-            else:
-                items.append((member, named.identity, named.loose))
+    names, decisions = _read_names(db), db.name_decisions()
+    taken_out, favorites, labels = names.taken_out, names.favorites, names.labels
     words = search.casefold().split()
     found = []
-    for g in group(items, decisions):
+    for g in group(names.items, decisions):
         if len(g.members) + sum(len(taken_out[i]) for i in g.identities) < 2 and not g.similar:
             continue
         if show == "similar" and not g.similar:
