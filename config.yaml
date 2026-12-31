@@ -6,27 +6,67 @@ server:
   host: "0.0.0.0"          # 0.0.0.0 lets you reach the dashboard from your phone on the same LAN
   port: 8000
 
+  # Optional HTTPS (recommended on shared Wi-Fi). Both files are required.
+  # ssl_certfile: "certs/cert.pem"
+  # ssl_keyfile: "certs/key.pem"
+
+security:
+  session_days: 30           # a paired device must pair again after this long
+  idle_days: 7               # ...or after this long without being used
+  max_upload_mb: 10
+  # IP addresses and localhost always work. List any other name you use to
+  # open the dashboard, e.g. "mypc.local".
+  allowed_hosts: []
+  # The encryption key. Default: a file in your user profile (its path is shown
+  # when it is created). It must stay outside this folder.
+  # key_file: "/absolute/path/secret.key"
+
+network:
+  # Private/internal destinations are blocked. To test a server inside your own
+  # network, set this to true AND list its exact IP:port. Ranges are refused.
+  allow_private_targets: false
+  allowed_private_targets: []        # e.g. ["192.168.1.50:8080"]
+
 database:
   path: "data/iptv_intelligence.db"
 
 benchmark:
   # Controlled playback probing. Keep these conservative to avoid hammering
   # any source and to respect rate limits.
-  sample_seconds: 8          # how long ffprobe reads each stream
-  timeout_seconds: 20        # hard timeout per stream
-  max_concurrency: 4         # max simultaneous probes
-  retries: 1                 # retry attempts per stream on failure
-  retry_backoff_seconds: 2
+  sample_seconds: 8          # seconds of media played in each repeat
+  timeout_seconds: 20        # wait this long for the first media, then for the rest
+  # Channels tested at once. Above 1 they compete for your own connection,
+  # which shows up as buffering, and many accounts allow a single connection.
+  max_concurrency: 1
+  repeats: 3                 # times each channel is played
+  min_valid_repeats: 2       # fewer valid values than this -> UNKNOWN
+  repeat_pause_seconds: 1
+  playback_buffer_seconds: 2 # buffer of the simulated player used to find stalls
   user_agent: "IPTV-Intelligence/1.0 (+local media QA)"
 
+monitor:
+  # Optional periodic re-benchmarking so quality history stays fresh. Off by
+  # default. When on, a pass re-tests only sources whose last run is stale,
+  # oldest first, one at a time, and never while a manual benchmark is running,
+  # so it cannot flood the network or crowd out a run you started.
+  enabled: false
+  interval_minutes: 360        # how often a pass wakes up (minimum 1)
+  stale_hours: 24              # a source is due only if its last run is older
+  max_sources_per_pass: 3      # cap on how many sources one pass may test
+  # sample_size:               # channels per source; leave unset for the default
+
 scoring:
+  # No score unless this share of the tested channels has every critical metric,
+  # and at least min_channels do (or all of them, for smaller sources).
+  min_coverage: 0.7
+  min_channels: 3
   # Weighted ranking. Weights must sum to 1.0 (validated at load time).
   weights:
-    source_reliability: 0.15     # reachable, low error rate
+    source_reliability: 0.15     # share of repeats that played
     stream_startup: 0.20         # time to first frame
-    bitrate: 0.20                # measured average bitrate
+    bitrate: 0.20                # audio + video bitrate of the media received
     resolution: 0.15             # measured vertical resolution
-    stability: 0.20              # buffering / interruptions / packet issues
+    stability: 0.20              # worst of stalls, interruptions, decode errors
     coverage: 0.10               # channel + language breadth
   # Reference points used to normalize raw metrics to 0..1
   references:
@@ -35,6 +75,19 @@ scoring:
     bitrate_good_kbps: 8000      # >= this scores ~1.0
     bitrate_floor_kbps: 500      # <= this scores ~0.0
     resolution_good_p: 1080      # >= this scores ~1.0
+  # One channel's score: these weights, times the share of attempts that played.
+  channel:
+    weights:
+      stability: 0.40
+      stream_startup: 0.25
+      resolution: 0.20
+      bitrate: 0.15
+    window_days: 30              # older tests do not count
+    max_tests: 20                # only the newest ones count
+    min_tests: 2                 # fewer than this: no score
+    medium_tests: 3              # confidence, in tests at least one hour apart
+    high_tests: 6
+    fresh_days: 7                # "high" also needs a test this recent
 
 logging:
   level: "INFO"

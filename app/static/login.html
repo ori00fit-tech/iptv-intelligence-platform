@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Pair device · IPTV Intelligence</title>
+<link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+<main>
+  <div class="panel">
+    <div class="panel-head"><h2>Pair this device</h2></div>
+    <form id="loginForm" class="form">
+      <label>PIN shown on the computer
+        <input name="pin" inputmode="numeric" autocomplete="off" maxlength="9" required autofocus /></label>
+      <label>Device name
+        <input name="device_name" maxlength="60" placeholder="e.g. My phone" /></label>
+      <button class="btn" type="submit">Pair</button>
+      <p class="hint">Each PIN pairs one device. A new one is then printed in the
+        window where the app is running.</p>
+      <p id="loginError" class="hint" role="alert"></p>
+    </form>
+  </div>
+</main>
+<script src="/static/login.js"></script>
+</body>
+</html>

@@ -3,12 +3,13 @@ import asyncio
 
 from app.analysis.benchmark import JobControl
 from app.config import load_config
+from app.crypto import Cipher
 from app.database import DB
 from app.jobs import JobManager
 
 
 def _make_db(tmp_path):
-    db = DB(tmp_path / "t.db")
+    db = DB(tmp_path / "t.db", Cipher.generate())
     sid = "src1"
     db.add_source(sid, "Fast Fail Feed", "m3u", 3, {
         "categories": {"News": 3}, "languages": {"English": 3}, "countries": {}})

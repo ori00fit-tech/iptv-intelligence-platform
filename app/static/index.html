@@ -9,7 +9,7 @@
 <body>
 <header class="topbar">
   <div class="brand"><span class="dot"></span> IPTV <strong>Intelligence</strong>
-    <span class="tag">v0.2 · local media-QA</span></div>
+    <span class="tag" id="version"></span></div>
   <div class="actions">
     <a class="btn ghost sm" href="/api/export?format=csv">CSV</a>
     <a class="btn ghost sm" href="/api/export?format=json">JSON</a>
@@ -17,10 +17,15 @@
   </div>
 </header>
 
-<nav class="tabs">
-  <button class="tab active" data-tab="dashboard">Dashboard</button>
-  <button class="tab" data-tab="import">Import</button>
-  <button class="tab" data-tab="compare">Compare</button>
+<nav class="tabs" role="tablist" aria-label="Sections">
+  <button class="tab active" data-tab="dashboard" id="tab-dashboard" role="tab"
+    aria-selected="true" aria-controls="view-dashboard">Dashboard</button>
+  <button class="tab" data-tab="import" id="tab-import" role="tab"
+    aria-selected="false" aria-controls="view-import" tabindex="-1">Import</button>
+  <button class="tab" data-tab="compare" id="tab-compare" role="tab"
+    aria-selected="false" aria-controls="view-compare" tabindex="-1">Compare</button>
+  <button class="tab" data-tab="devices" id="tab-devices" role="tab"
+    aria-selected="false" aria-controls="view-devices" tabindex="-1">Settings</button>
 </nav>
 
 <!-- Live benchmark panel (hidden until a job runs) -->
@@ -46,7 +51,10 @@
 
 <main>
   <!-- DASHBOARD -->
-  <section class="view" id="view-dashboard">
+  <section class="view" id="view-dashboard" role="tabpanel" aria-labelledby="tab-dashboard" tabindex="0">
+    <div id="problems"></div>
+    <div id="alerts"></div>
+    <div id="monitorStatus" class="monitor"></div>
     <div class="cards" id="summaryCards"></div>
     <div class="panel">
       <div class="panel-head">
@@ -59,33 +67,57 @@
             <option value="avg_bitrate_kbps">Bitrate</option>
             <option value="channels_total">Channels</option>
           </select>
-          <button class="btn sm" id="refreshBtn">↻</button>
+          <button class="btn sm" id="refreshBtn" aria-label="Refresh">↻</button>
         </div>
       </div>
+      <label class="sample">Most channels to test at once
+        <input type="number" id="sampleSize" value="10" min="1" inputmode="numeric" /></label>
       <div class="table-wrap">
         <table id="ranking">
           <thead><tr>
             <th>#</th><th>Source</th><th>Status</th><th>Score</th><th>Tested</th>
-            <th>Startup</th><th>Bitrate</th><th>Res</th><th>Err</th><th></th>
+            <th>Connect s</th><th>Startup s</th><th>Kbps</th><th>Res</th><th>Stalled %</th><th>Errors</th><th></th>
           </tr></thead>
           <tbody></tbody>
         </table>
       </div>
     </div>
+    <div class="panel hidden" id="channelsPanel">
+      <div class="panel-head"><h2 id="chTitle">Channels</h2>
+        <button class="btn sm ghost" id="chClose">Close</button></div>
+      <div class="pick">
+        <select id="chWhat" aria-label="Which channels"></select>
+        <input id="chSearch" placeholder="Search names…" maxlength="100" />
+        <label><input type="checkbox" id="chUntried" /> Not tested yet</label>
+        <label><input type="checkbox" id="chBest" /> Best first</label>
+        <button class="btn" id="chTest">Test</button>
+      </div>
+      <div id="chList"></div>
+      <button class="btn sm ghost hidden" id="chMore">Show more</button>
+    </div>
     <div class="panel hidden" id="historyPanel">
       <div class="panel-head"><h2 id="historyTitle">History</h2>
         <button class="btn sm ghost" id="histClose">Close</button></div>
+      <div id="srcSummary"></div>
+      <div id="srcTrend"></div>
       <div class="table-wrap"><table id="histTable"><thead><tr>
         <th>When</th><th>Status</th><th>Score</th></tr></thead><tbody></tbody></table></div>
+      <div id="runDetail" class="hidden"></div>
+    </div>
+    <div class="panel hidden" id="archivePanel">
+      <div class="panel-head"><h2>Archived sources</h2></div>
+      <div class="table-wrap"><table id="archiveTable"><thead><tr>
+        <th>Source</th><th>Results</th><th></th></tr></thead><tbody></tbody></table></div>
     </div>
   </section>
 
   <!-- IMPORT -->
-  <section class="view hidden" id="view-import">
+  <section class="view hidden" id="view-import" role="tabpanel" aria-labelledby="tab-import" tabindex="0">
     <div class="panel">
       <div class="panel-head"><h2>Import from URL (authorized)</h2></div>
       <form id="urlForm" class="form">
-        <label>Label<input name="label" placeholder="e.g. My server HD" required /></label>
+        <label>Import as<select name="source_id" data-sources></select></label>
+        <label data-new>Label<input name="label" placeholder="e.g. My server HD" required /></label>
         <label>Playlist URL
           <input name="url" placeholder="https://your-authorized-host/playlist.m3u8" required /></label>
         <button class="btn" type="submit">Fetch &amp; import</button>
@@ -94,9 +126,22 @@
       </form>
     </div>
     <div class="panel">
+      <div class="panel-head"><h2>Add a direct stream (one URL)</h2></div>
+      <form id="streamForm" class="form">
+        <label>Import as<select name="source_id" data-sources></select></label>
+        <label data-new>Label<input name="label" placeholder="e.g. Sports channel" required /></label>
+        <label>Stream URL
+          <input name="url" placeholder="https://your-authorized-host/live/stream.m3u8" required /></label>
+        <button class="btn" type="submit">Add stream</button>
+        <p class="hint">One http/https stream you own or may test. The address is
+          contacted only when you run a test.</p>
+      </form>
+    </div>
+    <div class="panel">
       <div class="panel-head"><h2>Import M3U (paste / file)</h2></div>
       <form id="importForm" class="form">
-        <label>Label<input name="label" placeholder="e.g. My home M3U" required /></label>
+        <label>Import as<select name="source_id" data-sources></select></label>
+        <label data-new>Label<input name="label" placeholder="e.g. My home M3U" required /></label>
         <label>Paste M3U / M3U8
           <textarea name="playlist_text" rows="4"
             placeholder="#EXTM3U&#10;#EXTINF:-1 group-title=&quot;News&quot;,BBC&#10;http://your-authorized-source/stream.m3u8"></textarea></label>
@@ -120,7 +165,37 @@
   </section>
 
   <!-- COMPARE -->
-  <section class="view hidden" id="view-compare">
+  <section class="view hidden" id="view-compare" role="tabpanel" aria-labelledby="tab-compare" tabindex="0">
+    <div class="panel" id="versionsPanel">
+      <div class="panel-head"><h2>Best version of each channel</h2></div>
+      <div class="pick">
+        <input id="verSearch" placeholder="Search names…" maxlength="100" />
+        <select id="verShow" aria-label="Which channels">
+          <option value="all">All channels with several versions</option>
+          <option value="favorites">★ Favorites</option>
+          <option value="similar">Names to check</option></select>
+      </div>
+      <div id="verList"></div>
+      <button class="btn sm ghost hidden" id="verMore">Show more</button>
+    </div>
+    <div class="panel">
+      <div class="panel-head"><h2>Playlist of the best channels</h2></div>
+      <form id="m3uForm" class="form">
+        <label>Channels<select name="favorites"><option value="">Every channel with a score</option>
+          <option value="1">★ Favorites</option></select></label>
+        <label>Lowest score
+          <input type="number" name="min_score" value="50" min="0" max="100" inputmode="numeric" required /></label>
+        <button class="btn" type="submit">Create playlist…</button>
+        <p class="hint">An M3U file for your player, with the best version of each channel.</p>
+        <p class="hint warn">The file contains your subscription's passwords. Whoever has it can use
+          your subscription.</p>
+      </form>
+    </div>
+    <div class="panel" id="bestPanel">
+      <div class="panel-head"><h2>Best source for each channel</h2>
+        <span class="muted sm" id="bestWins"></span></div>
+      <div class="table-wrap"><table id="bestTable"></table></div>
+    </div>
     <div class="panel">
       <div class="panel-head"><h2>Select sources to compare</h2>
         <span class="muted sm">pick 2–3</span></div>
@@ -131,14 +206,44 @@
       <div class="table-wrap"><table id="cmpTable"></table></div>
     </div>
   </section>
+
+  <!-- DEVICES -->
+  <section class="view hidden" id="view-devices" role="tabpanel" aria-labelledby="tab-devices" tabindex="0">
+    <div class="panel">
+      <div class="panel-head"><h2>Backup</h2></div>
+      <form id="backupForm" class="form">
+        <label>New passphrase (at least 10 characters)
+          <input type="password" name="passphrase" minlength="10" autocomplete="new-password" required /></label>
+        <label>Repeat it
+          <input type="password" name="repeat" autocomplete="new-password" required /></label>
+        <button class="btn" type="submit">Download encrypted backup</button>
+        <p class="hint">If you forget the passphrase, the backup cannot be opened by anyone.</p>
+        <p id="plainHttp" class="hint warn hidden">This connection is not encrypted. On Wi-Fi you
+          do not trust, make and restore backups on the computer itself.</p>
+      </form>
+    </div>
+    <div class="panel">
+      <div class="panel-head"><h2>Restore</h2></div>
+      <form id="restoreForm" class="form">
+        <label>Backup file<input type="file" name="file" accept=".iptvbak" required /></label>
+        <label>Its passphrase
+          <input type="password" name="passphrase" autocomplete="off" /></label>
+        <button class="btn danger" type="submit">Replace all data</button>
+        <p class="hint">The current data is first saved in the backups folder on the computer.
+          Paired devices are not affected.</p>
+      </form>
+    </div>
+    <div class="panel">
+      <div class="panel-head"><h2>Paired devices</h2></div>
+      <div class="table-wrap"><table id="deviceTable"><thead><tr>
+        <th>Device</th><th>Last used</th><th></th></tr></thead><tbody></tbody></table></div>
+      <p class="hint form">To add a device, open this address on it and enter the
+        PIN shown in the window where the app is running.</p>
+    </div>
+  </section>
 </main>
 
-<div class="sample-field">
-  <label class="inline muted sm">Sample size per run
-    <input type="number" id="sampleSize" value="10" min="1" /></label>
-</div>
-
-<div id="toast" class="toast"></div>
+<div id="toast" class="toast" role="status"></div>
 <script src="/static/app.js"></script>
 </body>
 </html>

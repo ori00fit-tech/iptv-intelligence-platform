@@ -6,6 +6,7 @@ import pytest
 
 from app.net.safe_fetch import (fetch_text, safe_url_for_log, _validate_destination,
                                 _ip_is_blocked, SSRFError, FetchError)
+from app.net.policy import NetworkPolicy
 
 
 # --- pure validator checks (the core SSRF logic) ---
@@ -38,7 +39,7 @@ def test_safe_url_for_log_strips_credentials_and_query():
     logged = safe_url_for_log("https://user:secret@host.tv/list.m3u?token=abc123")
     assert "secret" not in logged
     assert "token" not in logged
-    assert logged == "https://host.tv/list.m3u"
+    assert logged == "https://host.tv/***"   # the path can hold credentials too
 
 
 # --- happy path + size cap + redirect handling against a loopback server ---
@@ -87,24 +88,27 @@ def server():
     httpd.shutdown()
 
 
+def _only(port):
+    return NetworkPolicy.from_config(True, [f"127.0.0.1:{port}"])
+
+
 def test_fetch_happy_path(server):
-    # allow_private=True is test-only; the app always uses False.
-    text = fetch_text(f"http://127.0.0.1:{server}/list.m3u", allow_private=True)
+    text = fetch_text(f"http://127.0.0.1:{server}/list.m3u", policy=_only(server))
     assert text.startswith("#EXTM3U")
     assert "example.test" in text
 
 
 def test_fetch_redirect_followed_and_revalidated(server):
-    text = fetch_text(f"http://127.0.0.1:{server}/redir", allow_private=True)
+    text = fetch_text(f"http://127.0.0.1:{server}/redir", policy=_only(server))
     assert "#EXTM3U" in text
 
 
 def test_fetch_size_cap(server):
     with pytest.raises(FetchError):
         fetch_text(f"http://127.0.0.1:{server}/big",
-                   max_bytes=1024, allow_private=True)
+                   max_bytes=1024, policy=_only(server))
 
 
 def test_fetch_blocks_loopback_by_default(server):
     with pytest.raises(SSRFError):
-        fetch_text(f"http://127.0.0.1:{server}/list.m3u")  # allow_private=False
+        fetch_text(f"http://127.0.0.1:{server}/list.m3u")

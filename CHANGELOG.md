@@ -2,6 +2,156 @@
 
 All notable changes to IPTV Intelligence.
 
+## [0.4.0] — 2026-12-31
+
+Compare subscriptions channel by channel, watch for drops, and keep history
+fresh. Scores and weights are unchanged, so results stay comparable with 0.3.0.
+
+### Updating from 0.3.0
+- No migration. Everything added here is read-only or off by default.
+- Periodic monitoring is **off** unless you set `monitor.enabled: true` in
+  `config.yaml`; see the new `monitor:` block there for the bounds.
+
+### Added
+- The best source for each shared channel (Compare → "Best source for each
+  channel"): which subscription serves it best, the spread between sources, and
+  which source serves the most channels best. Names only — never an address.
+  `GET /api/compare`.
+- Alerts for a source whose quality or availability has dropped, read from its
+  own run history with the same permutation test the trend view uses, so a drop
+  is reported only when it is large and unlikely to be chance. Shown on the
+  dashboard; `GET /api/alerts`.
+- Optional periodic re-benchmarking (`monitor:` in `config.yaml`, off by
+  default). A pass re-tests only stale sources, oldest first, one at a time, and
+  never while a manual benchmark runs. Its status and load limits are at
+  `GET /api/monitor`.
+- A per-source history digest — runs, availability, latest/best/worst/average
+  score, span and trend — shown when you open a source's History;
+  `GET /api/sources/{id}/summary`.
+- More benchmark detail, for display and comparison without changing any score:
+  startup split into TTFB and decode delay, and stalls broken into worst stall
+  and recoveries. These appear in the reports and the comparison table.
+- Transparency for classification: why a channel landed in its category (a
+  keyword, the group title, or the default) with a confidence level, plus a few
+  extra keywords that only shrink the "International" catch-all and never
+  reclassify a channel that already matched.
+
+### Changed
+- The dashboard surfaces alerts and monitor status, a cross-source comparison
+  and the history digest. Its section tabs now follow the WAI-ARIA tabs pattern
+  (arrow-key navigation, a visible focus ring) and honour reduced-motion.
+
+## [0.3.0] — 2026-12-31
+
+Which version of a channel is the best one, and is it getting worse?
+
+### Updating from 0.2.1
+- A verified safety copy is saved at the first start; results are not changed.
+- "Best sports", "Best Arabic" and "Best movies/series" are empty until such
+  channels have been tested again.
+
+### Added
+- A source can be given a newer playlist (Import → "Update: …"). Channels are
+  recognized and keep their history; channels that are gone are hidden, not deleted.
+- Every measurement is linked to its channel. Results of v0.2.1 are linked when the
+  channel's name is unique in its source, and otherwise left unlinked.
+- Separate sports, movies/series and Arabic scores in the comparison.
+- Choose what to test (Dashboard → "Channels"): one channel, a category, a kind,
+  favorites, a name search, or only channels not tested yet. Such results are
+  marked in the history and never change the source's own score.
+- A score for each channel (Dashboard → "Channels"), from its tests of the last 30
+  days: stability 40%, startup 25%, resolution 20%, bitrate 15%, times the share of
+  attempts that played. It comes with a confidence level and needs at least two
+  tests. Weights and limits are under `scoring.channel` in `config.yaml`.
+- The versions of one channel (HD, 4K, backup, other sources) side by side, with
+  the best one and the reason (Compare → "Best version of each channel"). Names
+  that only might mean the same channel are asked about, never merged; every
+  answer can be undone.
+- Changes over time, for a channel ("Over time") and a source ("History"): better
+  or worse than before, slower or faster to start, and weak hours of the day. A
+  change is reported only when it is large and unlikely to be chance.
+- An M3U playlist with the best version of each channel (Compare → "Create
+  playlist…"). It contains the subscription's credentials, so it is made only
+  after a confirmation. All other outputs stay free of them.
+- Favorite channels. They survive playlist updates and are part of backups.
+
+### Fixed
+- "Best sports", "Best Arabic" and "Best movies/series" named the best source that
+  *has* such channels, even if none were tested. They now use only tested channels
+  of that kind, with the same minimum as any score.
+
+### Changed
+- `GET /api/sources/{id}/channels` no longer returns the (redacted) `url`.
+- FastAPI 0.115 or later is needed.
+
+## [0.2.1] — 2026-12-31
+
+Security, trustworthy measurements and data protection. Scores are not comparable
+with those of v0.2.0.
+
+### Updating from 0.2.0
+- The existing database is encrypted at the first start, after a verified safety
+  copy. v0.2.0 cannot use it afterwards; see "Encryption and backups" in the README.
+- Every device must be paired with a PIN.
+- Old results stay in the history as `LEGACY_UNTRUSTED` and are not ranked.
+- `retries` in `config.yaml` is replaced by `repeats` and ignored.
+
+### Security
+- Device pairing with a single-use PIN; expiring, revocable sessions. All API routes
+  except `/api/health` and login need one. `/docs` is disabled.
+- Host, Origin and Sec-Fetch-Site validation; Content-Security-Policy.
+- Every FFmpeg connection goes through a local policy-enforcing proxy, which
+  covers redirects, playlist entries and DNS rebinding. Local files, other
+  protocols and option injection are refused.
+- URL import connects to the address it checked, with an overall deadline.
+- Private targets need an exact `IP:port` in `config.yaml`. Non-HTTP streams are
+  reported as `NOT_TESTED`.
+- Stored XSS fixed. Credentials removed from API, SSE, logs and exports.
+- Stored stream URLs and other text containing credentials are encrypted. The key
+  file lives outside the project folder. A missing or wrong key stops the app.
+- Upload limit, CSV formula protection, owner-only database and log files.
+
+### Added
+- Passphrase-protected backup and restore, in the Settings tab and with
+  `--backup`, `--restore` and `--decrypt-backup`.
+- Channel-by-channel details of every past result, with the reason for a failure.
+- The addresses to open on this computer and on the phone are printed at start.
+- Installation and network guides in `docs/`.
+- GitHub Actions: tests on Linux and Windows, a weekly dependency vulnerability
+  check, and a reproducible release ZIP (`tools/build_zip.py`).
+
+### Changed
+- Each channel is played 3 times and spread is reported; a failed attempt counts.
+- One channel is tested at a time by default, and one benchmark at a time.
+- The sample is spread over the playlist instead of taking its first channels.
+- Cancel stops the running channel at once.
+- Removing a source archives it, with confirmation. Permanent deletion is a separate
+  step on archived sources. A stored result can no longer be modified.
+- History shows all results, not just the latest 20.
+- Phones: sources are shown as cards, and a running benchmark reappears after the
+  page is reopened. The Settings tab holds devices and backups.
+- New dependencies: `cryptography`, `python-multipart`.
+
+### Fixed
+- HLS bitrate was read from container metadata and could be near zero. It is now
+  computed from the packets received.
+- "Time to first frame" was the run time of ffprobe. It now ends at the first
+  decoded frame, and connection latency is reported separately.
+- Buffering was guessed from log text. It is now derived from packet arrival
+  times, along with interruptions and decode errors.
+- Timeouts were stored as 0 errors. Unmeasured values are now UNKNOWN.
+- A single measured channel could earn a source a high score. Scores now need
+  minimum measurement coverage.
+- Without FFmpeg, every channel was recorded as dead. A benchmark now refuses to start.
+- Channels whose URLs differ only in letter case were merged.
+- `python-multipart` was missing, so a clean install could not start.
+- SSE viewers could miss events sent while history was being replayed.
+
+### Known limitations
+- Tested with FFmpeg 6.1 and 9.1 on synthetic streams, not with a real subscription.
+- `pillow`, installed by `reportlab`, has a vulnerability without a released fix
+  (CVE-2026-137940). This app does not use the affected part.
+
 ## [0.2.0] — 2026-12-30
 
 ### Added

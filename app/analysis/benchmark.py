@@ -1,4 +1,4 @@
-"""Async benchmark engine with strict concurrency + retry controls."""
+"""Async benchmark engine with strict concurrency control."""
 from __future__ import annotations
 
 import asyncio
@@ -6,7 +6,9 @@ import logging
 from typing import Awaitable, Callable, Iterable, Optional
 
 from ..config import BenchmarkConfig
+from ..redact import redact_text
 from ..models import Channel, ProbeResult, TestStatus
+from ..net.policy import NetworkPolicy
 from .probe import probe_stream
 
 logger = logging.getLogger("iptv_intelligence")
@@ -37,29 +39,30 @@ class JobControl:
         self._cancel.set()
         self._resume.set()                 # release anyone waiting on pause
 
+    async def wait_cancelled(self) -> None:
+        await self._cancel.wait()
+
     async def gate(self) -> None:
         await self._resume.wait()
 
 
-async def _probe_with_retries(ch: Channel, cfg: BenchmarkConfig) -> ProbeResult:
-    attempts = cfg.retries + 1
-    res = ProbeResult(url=ch.url, status=TestStatus.NOT_TESTED)
-    for attempt in range(attempts):
-        try:
-            res = await probe_stream(
-                ch.url,
-                sample_seconds=cfg.sample_seconds,
-                timeout_seconds=cfg.timeout_seconds,
-                user_agent=cfg.user_agent,
-            )
-        except Exception as exc:  # never crash the batch
-            res = ProbeResult(url=ch.url, status=TestStatus.TEST_FAILED,
-                              error=str(exc)[:300])
-        if res.status in (TestStatus.STREAM_TESTED, TestStatus.SOURCE_REACHABLE):
-            break
-        if attempt < attempts - 1:
-            await asyncio.sleep(cfg.retry_backoff_seconds)
+async def _probe_channel(ch: Channel, cfg: BenchmarkConfig,
+                         policy: NetworkPolicy) -> ProbeResult:
+    try:
+        res = await probe_stream(ch.url, cfg, policy)
+    except Exception as exc:  # never crash the batch
+        res = ProbeResult(url=ch.url, status=TestStatus.TEST_FAILED,
+                          error=redact_text(str(exc))[:300])
+    res.name, res.channel_id = ch.name, ch.id
     return res
+
+
+def pick_sample(channels: list[Channel], size: Optional[int]) -> list[Channel]:
+    """Spread the sample over the whole playlist (repeatably). Its first
+    entries usually all belong to one category."""
+    if not size or size >= len(channels):
+        return channels
+    return [channels[i * len(channels) // size] for i in range(size)]
 
 
 EventCb = Callable[[dict], Awaitable[None]]
@@ -72,13 +75,12 @@ async def benchmark_stream(
     emit: EventCb,
     *,
     sample_size: Optional[int] = None,
+    policy: NetworkPolicy = NetworkPolicy(),
 ) -> list[ProbeResult]:
     """Probe channels with bounded concurrency, emitting live events and
     honoring pause/resume/cancel. Returns the probes completed before any
     cancellation (partial results are never fabricated)."""
-    chans = list(channels)
-    if sample_size is not None and sample_size > 0:
-        chans = chans[:sample_size]
+    chans = pick_sample(list(channels), sample_size)
 
     sem = asyncio.Semaphore(cfg.max_concurrency)
     total = len(chans)
@@ -98,7 +100,17 @@ async def benchmark_stream(
                 return
             await emit({"type": "channel_start", "index": index,
                         "name": ch.name, "category": ch.category})
-            res = await _probe_with_retries(ch, cfg)
+            probe = asyncio.create_task(_probe_channel(ch, cfg, policy))
+            stop = asyncio.create_task(control.wait_cancelled())
+            try:
+                await asyncio.wait({probe, stop}, return_when=asyncio.FIRST_COMPLETED)
+                if not probe.done():
+                    return                      # cancelled: a partial probe is discarded
+                res = probe.result()
+            finally:
+                for t in (probe, stop):         # cancelling the probe kills FFmpeg
+                    t.cancel()
+                await asyncio.gather(probe, stop, return_exceptions=True)
             async with lock:
                 done += 1
                 if res.status == TestStatus.STREAM_TESTED:
@@ -121,6 +133,7 @@ async def benchmark_channels(
     cfg: BenchmarkConfig,
     *,
     sample_size: Optional[int] = None,
+    policy: NetworkPolicy = NetworkPolicy(),
     progress=None,
 ) -> list[ProbeResult]:
     """Simple (non-streaming) batch benchmark — retained for internal use."""
@@ -134,5 +147,6 @@ async def benchmark_channels(
             if progress:
                 await progress(done, ev["total"])
 
-    return await benchmark_stream(channels, cfg, control, emit, sample_size=sample_size)
+    return await benchmark_stream(channels, cfg, control, emit,
+                                  sample_size=sample_size, policy=policy)
 
