@@ -25,7 +25,8 @@ from .parsers.inventory import parse_inventory
 from .redact import install_log_redaction, sanitize
 from .security import SecurityMiddleware, session_token
 from .selection import Selection
-from .service import (NeedsConfirmation, best_channels, best_playlist, dashboard_data, import_playlist, import_source,
+from .service import (NeedsConfirmation, best_channels, best_playlist, compare_sources_across,
+                      dashboard_data, import_playlist, import_source,
                       list_channels, list_versions, run_benchmark, trend)
 
 _STATIC = Path(__file__).resolve().parent / "static"
@@ -161,6 +162,12 @@ async def api_dashboard() -> dict:
 @app.get("/api/sources")
 async def api_sources() -> dict:
     return sanitize({"sources": db.list_sources()})
+
+
+@app.get("/api/compare")
+async def api_compare() -> dict:
+    """Which source serves each shared channel best (names only, no addresses)."""
+    return sanitize(await asyncio.to_thread(compare_sources_across, db, cfg))
 
 
 def _update_args(source_id: str, confirm: bool) -> dict:

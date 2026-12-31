@@ -24,6 +24,7 @@ from .redact import sanitize
 from .selection import GROUPS, Chosen, Selection, choose, in_group
 from .analysis.benchmark import benchmark_channels
 from .analysis.channels import Measured, score_channel, score_test
+from .analysis.compare import compare_sources
 from .analysis.scoring import score_source
 from .analysis.trends import HISTORY_DAYS, by_hour, change, separate_times
 from .versions import group, order, pair, verdict
@@ -178,6 +179,26 @@ def channel_scores(db: DB, cfg: Config, sid: str) -> dict[int, dict[str, Any]]:
         if not s["tests"] and last[cid] >= since:
             s["why"] = "Not tested: this app refused the address. See History for the reason."
     return scores
+
+
+def compare_sources_across(db: DB, cfg: Config) -> dict[str, Any]:
+    """Which source serves each shared channel best, from stored scores.
+
+    Reads every non-archived source's channels and their channel scores and
+    compares the same channel across sources. Names only: no address, so no
+    credential, ever reaches the comparison."""
+    data = []
+    for src in db.list_sources():
+        sid = src["id"]
+        scores = channel_scores(db, cfg, sid)
+        channels = []
+        for c in channels_for(db, sid, urls=False):
+            s = scores.get(c.id)
+            channels.append({"name": c.name, "category": c.category,
+                             "score": s["score"] if s else None,
+                             "confidence": s["confidence"] if s else None})
+        data.append({"source_id": sid, "label": src["label"], "channels": channels})
+    return compare_sources(data)
 
 
 def list_channels(db: DB, cfg: Config, sid: str, selection: Selection, limit: Optional[int] = None,
