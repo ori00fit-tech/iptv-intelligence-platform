@@ -2,6 +2,7 @@
 import os
 import re
 import socket
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -47,7 +48,7 @@ os.environ["IPTV_INTELLIGENCE_CONFIG"] = str(write_config(Path(_tmp.name)))
 
 class RecordingServer:
     """Local HTTP server that records each requested path."""
-    def __init__(self, routes=None, folder: Path | None = None):
+    def __init__(self, routes=None, folder: Path | None = None, cert: Path | None = None):
         self.hits: list[str] = []
         self.routes = routes or {}
         outer = self
@@ -81,7 +82,12 @@ class RecordingServer:
 
         self._httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.port = self._httpd.server_address[1]
-        self.base = f"http://127.0.0.1:{self.port}"
+        self.base = f"{'https' if cert else 'http'}://127.0.0.1:{self.port}"
+        if cert:
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            ctx.load_cert_chain(cert)
+            self._httpd.socket = ctx.wrap_socket(self._httpd.socket, server_side=True,
+                                                 do_handshake_on_connect=False)
         threading.Thread(target=self._httpd.serve_forever,
                          kwargs={"poll_interval": 0.02}, daemon=True).start()
 
@@ -91,11 +97,22 @@ class RecordingServer:
 
 
 @pytest.fixture()
+def cert(tmp_path) -> Path:
+    """A self-signed certificate and its key in one file."""
+    path = tmp_path / "cert.pem"
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2",
+                    "-subj", "/CN=127.0.0.1", "-keyout", "k.pem", "-out", "c.pem"],
+                   cwd=tmp_path, check=True, capture_output=True)
+    path.write_bytes((tmp_path / "k.pem").read_bytes() + (tmp_path / "c.pem").read_bytes())
+    return path
+
+
+@pytest.fixture()
 def serve():
     servers = []
 
-    def make(routes=None, folder=None):
-        servers.append(RecordingServer(routes, folder))
+    def make(routes=None, folder=None, cert=None):
+        servers.append(RecordingServer(routes, folder, cert))
         return servers[-1]
     yield make
     for s in servers:

@@ -347,12 +347,8 @@ def test_live_app_end_to_end(live, serve, hls):
     assert not re.search(r"PIN .*\d{4}", log)
 
 
-def test_whole_app_over_https(live, tmp_path):
-    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2",
-                    "-subj", "/CN=127.0.0.1", "-keyout", "k.pem", "-out", "c.pem"],
-                   cwd=tmp_path, check=True, capture_output=True)
-    srv = live(server={"ssl_certfile": str(tmp_path / "c.pem"),
-                       "ssl_keyfile": str(tmp_path / "k.pem")})
+def test_whole_app_over_https(live, cert):
+    srv = live(server={"ssl_certfile": str(cert), "ssl_keyfile": str(cert)})
     c = srv.pair()
     cookie, = c.cookies.jar
     assert cookie.secure                          # never sent over plain HTTP
