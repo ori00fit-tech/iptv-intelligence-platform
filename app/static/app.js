@@ -71,6 +71,7 @@ function renderTable(){
       <td>${metric(m.avg_bitrate_kbps)}</td><td>${metric(m.avg_resolution_p)}</td>
       <td>${metric(m.avg_rebuffer_pct)}</td><td>${metric(m.avg_playback_errors)}</td>
       <td><button class="linkbtn" data-run="${esc(r.source_id)}">Test</button>
+        · <button class="linkbtn" data-chan="${esc(r.source_id)}">Channels</button>
         · <button class="linkbtn" data-hist="${esc(r.source_id)}">History</button>
         · <button class="del" data-del="${esc(r.source_id)}" title="Archive" aria-label="Archive">✕</button></td></tr>`;
   }).join("")||`<tr><td colspan="12" class="muted">No sources yet — use the Import tab.</td></tr>`;
@@ -78,6 +79,7 @@ function renderTable(){
   if(rows.length)$$("tr",tb).forEach(tr=>[...tr.cells].forEach((td,i)=>td.dataset.label=HEAD[i]));
   $$("[data-run]",tb).forEach(b=>b.onclick=()=>startJob(b.dataset.run));
   $$("[data-del]",tb).forEach(b=>b.onclick=()=>delSource(b.dataset.del));
+  $$("[data-chan]",tb).forEach(b=>b.onclick=()=>openChannels(b.dataset.chan));
   $$("[data-hist]",tb).forEach(b=>b.onclick=()=>showHistory(b.dataset.hist));
 }
 async function load(){
@@ -86,7 +88,7 @@ async function load(){
   $("#problems").innerHTML=d.problems.map(p=>`<div class="panel problem">${esc(p)}</div>`).join("");
   if(d.active_job&&!activeJob){
     const s=d.sources.find(x=>x.source_id===d.active_job.source_id);
-    openLive(d.active_job.job_id,s?s.label:"");
+    openLive(d.active_job.job_id,(s?s.label:"")+(d.active_job.about?" · "+d.active_job.about:""));
   }
   await loadArchive();
 }
@@ -115,7 +117,7 @@ async function showHistory(sid){
   $("#histTable tbody").innerHTML=runs.map(r=>
     `<tr><td><button class="linkbtn" data-rid="${esc(r.id)}">${
         esc(new Date(r.created_at*1000).toLocaleString())}</button></td>
-     <td>${r.trust==="TRUSTED"?`<span class="pill ${esc(r.status)}">${esc(r.status)}</span>`
+     <td>${r.about?`<div class="muted sm">${esc(r.about)}</div>`:""}${r.trust==="TRUSTED"?`<span class="pill ${esc(r.status)}">${esc(r.status)}</span>`
         :`<span class="pill LEGACY_UNTRUSTED">LEGACY_UNTRUSTED</span>`}</td>
      <td>${r.trust==="TRUSTED"?fmt(r.score):`<s class="muted">${fmt(r.score)}</s>`}</td></tr>`).join("")
     ||`<tr><td colspan="3" class="muted">No runs yet.</td></tr>`;
@@ -142,15 +144,79 @@ async function showRun(sid,rid){
 }
 $("#histClose").onclick=()=>$("#historyPanel").classList.add("hidden");
 
+/* ---------- channels: what is listed is what gets tested ---------- */
+const PAGE=50,GROUP={sports:"Sports",movies_series:"Movies/series",arabic:"Arabic"};
+let CH={sid:null,seq:0,total:0,shown:0};
+function chSelection(){
+  const [key,...rest]=$("#chWhat").value.split(":"),value=rest.join(":"),s={};
+  if(key==="group")s.group=value;
+  if(key==="category")s.category=value;
+  if(key==="favorites")s.favorites=true;
+  if($("#chSearch").value.trim())s.search=$("#chSearch").value.trim();
+  if($("#chUntried").checked)s.untried=true;
+  return s;
+}
+function openChannels(sid){
+  const src=STATE.sources.find(s=>s.source_id===sid);
+  CH={...CH,sid};
+  $("#chTitle").textContent="Channels — "+(src?src.label:sid);
+  $("#chWhat").innerHTML="";$("#chSearch").value="";$("#chUntried").checked=false;
+  $("#channelsPanel").classList.remove("hidden");
+  listChannels().then(()=>$("#channelsPanel").scrollIntoView({behavior:"smooth"}));
+}
+async function listChannels(more=false){
+  const seq=++CH.seq,sid=CH.sid,offset=more?CH.shown:0;
+  const d=await api(`/api/sources/${sid}/channels?`+
+    new URLSearchParams({...chSelection(),limit:PAGE,offset}));
+  if(seq!==CH.seq)return;                 // a newer choice was made meanwhile
+  const c=d.choices,what=$("#chWhat"),before=what.value||"all";
+  what.innerHTML=[["all","All channels",c.all],["favorites","★ Favorites",c.favorites],
+    ...Object.entries(c.groups).map(([g,n])=>["group:"+g,"Kind: "+GROUP[g],n]),
+    ...Object.entries(c.categories).map(([k,n])=>["category:"+k,k,n]),
+  ].map(([v,t,n])=>`<option value="${esc(v)}">${esc(t)} (${esc(n)})</option>`).join("");
+  if([...what.options].some(o=>o.value===before))what.value=before;
+  CH.total=d.total;CH.shown=offset+d.channels.length;
+  const html=d.channels.map(ch=>`<div class="pickrow">
+      <button class="star${ch.favorite?" on":""}" data-star="${esc(ch.id)}" aria-pressed="${ch.favorite}"
+        aria-label="Favorite">${ch.favorite?"★":"☆"}</button>
+      <div><b>${fmt(ch.name)}</b><div class="muted sm">${fmt(ch.category)}${ch.tried?" · tested":""}</div></div>
+      <button class="linkbtn" data-one="${esc(ch.id)}">Test</button></div>`).join("");
+  if(more)$("#chList").insertAdjacentHTML("beforeend",html);
+  else $("#chList").innerHTML=html||`<p class="hint">No channel matches this choice.</p>`;
+  $("#chMore").classList.toggle("hidden",CH.shown>=CH.total);
+  chCount();
+}
+function chCount(){
+  const n=Math.min(parseInt($("#sampleSize").value)||CH.total,CH.total);
+  $("#chTest").textContent=`Test ${n} of ${CH.total}`;$("#chTest").disabled=!CH.total;
+}
+$("#chList").onclick=async e=>{
+  const one=e.target.closest("[data-one]"),star=e.target.closest("[data-star]");
+  if(one)return startJob(CH.sid,{channel_id:Number(one.dataset.one)});
+  if(!star)return;
+  const on=star.getAttribute("aria-pressed")!=="true";
+  await api(`/api/sources/${CH.sid}/channels/${star.dataset.star}/favorite`,{method:"PUT",
+    headers:{"Content-Type":"application/json"},body:JSON.stringify({on})});
+  star.setAttribute("aria-pressed",on);star.classList.toggle("on",on);star.textContent=on?"★":"☆";
+  const o=[...$("#chWhat").options].find(o=>o.value==="favorites");
+  o.textContent=o.textContent.replace(/\d+/,n=>Number(n)+(on?1:-1));
+};
+$("#chTest").onclick=()=>startJob(CH.sid,chSelection());
+$("#chMore").onclick=()=>listChannels(true);
+$("#chWhat").onchange=$("#chUntried").onchange=()=>listChannels();
+$("#chSearch").oninput=()=>{clearTimeout(CH.t);CH.t=setTimeout(()=>listChannels(),250);};
+$("#sampleSize").addEventListener("input",chCount);
+$("#chClose").onclick=()=>{CH.sid=null;$("#channelsPanel").classList.add("hidden");};
+
 /* ---------- live benchmark job (SSE) ---------- */
-function startJob(sid){
+function startJob(sid,select=null){
   if(activeJob){toast("A benchmark is already running.");return;}
   const sample=parseInt($("#sampleSize").value)||null;
   const src=STATE.sources.find(s=>s.source_id===sid);
   api(`/api/sources/${sid}/benchmark`,{method:"POST",
       headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({sample_size:sample})})
-    .then(job=>openLive(job.job_id, src?src.label:sid))
+      body:JSON.stringify({sample_size:sample,select})})
+    .then(job=>openLive(job.job_id,(src?src.label:sid)+(job.about?" · "+job.about:"")))
     .catch(e=>toast("Could not start. "+why(e)));
 }
 function openLive(jid,label){
@@ -202,7 +268,7 @@ function handleEvent(ev){
   else if(ev.type==="__end__"){closeLive();}
 }
 function closeLive(){
-  if(es){es.close();es=null;}activeJob=null;load();
+  if(es){es.close();es=null;}activeJob=null;load();if(CH.sid)listChannels();
   $("#livePanel")._t=setTimeout(()=>$("#livePanel").classList.add("hidden"),2500);
 }
 const ctrl=(a)=>{if(!activeJob)return;

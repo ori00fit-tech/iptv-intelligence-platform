@@ -112,6 +112,19 @@ tbody tr:hover{background:#0f1726}
 #runDetail h3{font-size:14px;margin:0 0 6px}
 .chan{padding:9px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
 
+.pick{display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:12px 14px;
+  border-bottom:1px solid var(--line)}
+.pick select,.pick input:not([type=checkbox]){flex:1 1 200px;min-width:0}
+.pick label{display:flex;align-items:center;gap:7px;min-height:44px;font-size:13px}
+.pick label input{width:20px;height:20px}
+.pickrow{display:flex;align-items:center;gap:8px;padding:4px 14px;border-bottom:1px solid var(--line)}
+.pickrow>div{flex:1;min-width:0;overflow-wrap:anywhere}
+.pickrow button{min-width:44px;min-height:44px;text-align:center}
+.star{background:none;border:0;color:var(--muted);font-size:20px;cursor:pointer}
+.star.on{color:var(--warn)}
+#chMore{margin:12px 14px}
+#channelsPanel,#historyPanel{scroll-margin-top:118px}
+
 .toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%) translateY(40px);
   background:#101a2b;border:1px solid var(--line);padding:11px 18px;border-radius:12px;
   opacity:0;transition:.25s;pointer-events:none;z-index:20;max-width:90vw;text-align:center}
@@ -140,9 +153,9 @@ tbody tr:hover{background:#0f1726}
   #ranking td:nth-child(2) .note{font-weight:400}
   #ranking td:nth-child(2)::before,#ranking td:last-child::before{display:none}
   #ranking td:nth-child(3){grid-column:span 2}
-  #ranking td:last-child{display:flex;gap:10px;align-items:center;color:transparent}
+  #ranking td:last-child{display:flex;gap:6px;align-items:center;color:transparent}
   #ranking td:last-child button{min-height:44px;text-align:center;flex:1;border:1px solid var(--line);
-    border-radius:10px;font-size:14px}
+    border-radius:10px;font-size:13px;padding:0 4px}
   #archiveTable,#deviceTable{min-width:0}
   #archiveTable td,#deviceTable td{white-space:normal;overflow-wrap:anywhere}
 }

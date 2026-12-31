@@ -16,7 +16,8 @@ from .analysis.benchmark import JobControl, benchmark_stream
 from .config import Config
 from .database import DB
 from .redact import sanitize
-from .service import build_and_store_result, channels_for
+from .selection import Chosen, Selection
+from .service import build_and_store_result, chosen_for
 
 _END = {"type": "__end__"}
 _FINISHED = ("completed", "cancelled", "failed")
@@ -30,10 +31,12 @@ class TooManyJobs(Exception):
 
 
 class Job:
-    def __init__(self, source_id: str, sample_size: Optional[int]):
+    def __init__(self, source_id: str, sample_size: Optional[int],
+                 chosen: Optional[Chosen] = None):
         self.id = uuid.uuid4().hex[:12]
         self.source_id = source_id
         self.sample_size = sample_size
+        self.chosen = chosen or Chosen([], None, ())
         self.status = "pending"           # pending|running|paused|completed|cancelled|failed
         self.created_at = time.time()
         self.control = JobControl()
@@ -44,7 +47,8 @@ class Job:
 
     def snapshot(self) -> dict[str, Any]:
         return {"job_id": self.id, "source_id": self.source_id,
-                "status": self.status, "sample_size": self.sample_size}
+                "status": self.status, "sample_size": self.sample_size,
+                "about": self.chosen.about}
 
 
 class JobManager:
@@ -69,15 +73,17 @@ class JobManager:
         for q in list(job.subscribers):
             await q.put(event)
 
-    def start(self, source_id: str, sample_size: Optional[int]) -> Job:
+    def start(self, source_id: str, sample_size: Optional[int],
+              selection: Optional[Selection] = None) -> Job:
         if not self.db.get_source(source_id):
             raise KeyError(f"source {source_id} not found")
         if self.busy():
             raise TooManyJobs("Another benchmark is running. Wait for it or cancel it.")
+        chosen = chosen_for(self.db, source_id, selection)
         for old in [j.id for j in self.jobs.values()
                     if j.status in _FINISHED][:-MAX_KEPT_JOBS]:
             del self.jobs[old]
-        job = Job(source_id, sample_size)
+        job = Job(source_id, sample_size, chosen)
         self.jobs[job.id] = job
         job.task = asyncio.create_task(self._run(job))
         return job
@@ -85,28 +91,28 @@ class JobManager:
     async def _run(self, job: Job) -> None:
         job.status = "running"
         try:
-            channels = channels_for(self.db, job.source_id)
-
             async def emit(ev: dict) -> None:
                 if job.control.paused and ev.get("type") == "channel_start":
                     job.status = "paused"
                 await self._emit(job, ev)
 
             probes = await benchmark_stream(
-                channels, self.cfg.benchmark, job.control, emit,
+                job.chosen.channels, self.cfg.benchmark, job.control, emit,
                 sample_size=job.sample_size, policy=self.cfg.network,
             )
             if job.control.cancelled:
                 job.status = "cancelled"
                 # Still store whatever completed before cancellation.
-                payload = build_and_store_result(self.db, self.cfg, job.source_id, probes)
+                payload = build_and_store_result(self.db, self.cfg, job.source_id, probes,
+                                                 job.chosen)
                 job.result = payload
                 await self._emit(job, {"type": "job_cancelled",
                                        "status": payload["status"],
                                        "score": payload["score"],
                                        "result": payload})
             else:
-                payload = build_and_store_result(self.db, self.cfg, job.source_id, probes)
+                payload = build_and_store_result(self.db, self.cfg, job.source_id, probes,
+                                                 job.chosen)
                 job.result = payload
                 job.status = "completed"
                 await self._emit(job, {"type": "job_done",

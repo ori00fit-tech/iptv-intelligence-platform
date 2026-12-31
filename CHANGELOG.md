@@ -10,6 +10,10 @@ All notable changes to IPTV Intelligence.
 - Every measurement is linked to its channel. Results of v0.2.1 are linked when the
   channel's name is unique in its source, and otherwise left unlinked.
 - Separate sports, movies/series and Arabic scores in the comparison.
+- Choose what to test (Dashboard → "Channels"): one channel, a category, a kind,
+  favorites, a name search, or only channels not tested yet. Such results are
+  marked in the history and never change the source's own score.
+- Favorite channels. They survive playlist updates and are part of backups.
 
 ### Fixed
 - "Best sports", "Best Arabic" and "Best movies/series" named the best source that

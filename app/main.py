@@ -5,12 +5,13 @@ import asyncio
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Optional
+from typing import Annotated, Optional
 
 from fastapi import Body, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import Field
 
 from . import __version__, backup, export
 from .auth import COOKIE_NAME, AuthManager, LockedOut
@@ -23,8 +24,9 @@ from .net.policy import FetchError, SSRFError
 from .parsers.inventory import parse_inventory_text
 from .redact import install_log_redaction, sanitize
 from .security import SecurityMiddleware, session_token
+from .selection import Selection
 from .service import (NeedsConfirmation, dashboard_data, fetch_playlist, import_playlist,
-                      run_benchmark)
+                      list_channels, run_benchmark)
 
 _STATIC = Path(__file__).resolve().parent / "static"
 
@@ -227,28 +229,36 @@ def _require_ffmpeg() -> None:
 
 
 @app.post("/api/sources/{sid}/benchmark")
-async def api_benchmark(sid: str,
-                        sample_size: Optional[int] = Body(None, embed=True, ge=1)) -> dict:
+async def api_benchmark(
+    sid: str,
+    sample_size: Optional[int] = Body(None, ge=1),
+    select: Optional[Selection] = Body(None)) -> dict:
     """Start a live benchmark job and return its id (stream via SSE)."""
     _require_ffmpeg()
     try:
-        job = jobs.start(sid, sample_size)
+        job = jobs.start(sid, sample_size, select)
     except KeyError as e:
         raise HTTPException(404, str(e))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
     except TooManyJobs as e:
         raise HTTPException(429, str(e))
     return job.snapshot()
 
 
 @app.post("/api/sources/{sid}/benchmark/sync")
-async def api_benchmark_sync(sid: str,
-                             sample_size: Optional[int] = Body(None, embed=True, ge=1)) -> dict:
+async def api_benchmark_sync(
+    sid: str,
+    sample_size: Optional[int] = Body(None, ge=1),
+    select: Optional[Selection] = Body(None)) -> dict:
     """Blocking benchmark (no live progress) — handy for scripts/tests."""
     _require_ffmpeg()
     try:
-        return sanitize(await run_benchmark(db, cfg, sid, sample_size=sample_size))
+        return sanitize(await run_benchmark(db, cfg, sid, sample_size, select))
     except KeyError as e:
         raise HTTPException(404, str(e))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
 
 
 @app.get("/api/jobs/{job_id}")
@@ -339,11 +349,26 @@ async def api_delete_permanently(sid: str) -> dict:
     return {"deleted": sid}
 
 
+class ChannelQuery(Selection):
+    limit: Optional[int] = Field(None, ge=1, le=1000)
+    offset: int = Field(0, ge=0)
+
+
 @app.get("/api/sources/{sid}/channels")
-async def api_channels(sid: str) -> dict:
+async def api_channels(sid: str, query: Annotated[ChannelQuery, Query()]) -> dict:
     if not db.get_source(sid):
         raise HTTPException(404, "source not found")
-    return sanitize({"channels": db.get_channels(sid)})
+    selection = Selection(**query.model_dump(exclude={"limit", "offset"}))
+    # In a thread: a long playlist must not hold up a measurement that is running.
+    return sanitize(await asyncio.to_thread(list_channels, db, sid, selection,
+                                            query.limit, query.offset))
+
+
+@app.put("/api/sources/{sid}/channels/{channel_id}/favorite")
+async def api_favorite(sid: str, channel_id: int, on: bool = Body(..., embed=True)) -> dict:
+    if not db.get_source(sid) or not db.set_favorite(sid, channel_id, on):
+        raise HTTPException(404, "channel not found")
+    return {"channel_id": channel_id, "favorite": on}
 
 
 @app.post("/api/inventory")

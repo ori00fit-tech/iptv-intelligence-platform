@@ -14,20 +14,13 @@ from .models import Channel, ProbeResult, SourceResult, TestStatus
 from .parsers.m3u import parse_m3u_text, deduplicate
 from .net.safe_fetch import fetch_text
 from .redact import sanitize
+from .selection import GROUPS, Chosen, Selection, choose, in_group
 from .analysis.benchmark import benchmark_channels
 from .analysis.scoring import score_source
 
 
 class NeedsConfirmation(Exception):
     """An update would replace most of a source's channels."""
-
-
-# Kinds of channels that are scored on their own: channel field, values.
-GROUPS = {
-    "sports": ("category", ("Sports", "Football")),
-    "movies_series": ("category", ("Movies", "Series")),
-    "arabic": ("language", ("Arabic", "Moroccan")),
-}
 
 
 def _store_import(db: DB, label: str, kind: str, channels, *,
@@ -83,16 +76,28 @@ async def fetch_playlist(cfg: Config, url: str) -> str:
     )
 
 
-def channels_for(db: DB, sid: str) -> list[Channel]:
-    rows = db.get_channels(sid)
-    return [Channel(**{k: r.get(k) for k in
-            ("id", "name", "url", "category", "country", "language", "group_title")})
-            for r in rows]
+_STORED = ("id", "name", "url", "category", "country", "language", "group_title")
 
 
-def build_and_store_result(db: DB, cfg: Config, sid: str,
-                           probes: list[ProbeResult]) -> dict[str, Any]:
-    """Score a set of probes for a source and persist the run."""
+def channels_for(db: DB, sid: str, include_removed: bool = False,
+                 urls: bool = True) -> list[Channel]:
+    return [Channel(**{"url": "", **{k: r[k] for k in _STORED if k in r}})
+            for r in db.get_channels(sid, include_removed, urls)]
+
+
+def chosen_for(db: DB, sid: str, selection: Optional[Selection] = None) -> Chosen:
+    """The channels a selection means, right now. Fails if there are none."""
+    chosen = choose(channels_for(db, sid), selection or Selection(),
+                    db.favorite_ids(sid), db.tried_ids(sid))
+    if not chosen.channels:
+        raise ValueError("No channel matches this choice.")
+    return chosen
+
+
+def build_and_store_result(db: DB, cfg: Config, sid: str, probes: list[ProbeResult],
+                           chosen: Optional[Chosen] = None) -> dict[str, Any]:
+    """Score a set of probes and persist the run. `chosen` is what the tested
+    channels were drawn from; without it, the whole playlist."""
     src = db.get_source(sid, include_archived=True)   # archived while running: keep it
     if not src:
         raise KeyError(f"source {sid} not found")
@@ -104,31 +109,60 @@ def build_and_store_result(db: DB, cfg: Config, sid: str,
         languages=meta.get("languages", {}),
         countries=meta.get("countries", {}),
     )
-    result = score_source(result, probes, cfg.scoring)
-    channels = {c["id"]: c for c in db.get_channels(sid, include_removed=True)}
-    for group, (attr, values) in GROUPS.items():
-        total = sum(getattr(result, {"category": "categories", "language": "languages"}[attr])
-                    .get(v, 0) for v in values)
-        if total:
-            part = [p for p in probes if channels.get(p.channel_id, {}).get(attr) in values]
-            g = score_source(SourceResult(source_id=sid, label="", channels_total=total),
-                             part, cfg.scoring, breadth=False)
-            result.groups[group] = {"score": g.score, "tested": g.channels_tested,
-                                    "ok": g.channels_ok, "total": total}
+    about = chosen.about if chosen else None
+    result = score_source(result, probes, cfg.scoring, breadth=about is None)
+    if about is not None:
+        result.notes.append(f"Only these channels: {about}. The source's own score is not affected.")
+    channels = {c.id: c for c in channels_for(db, sid, include_removed=True, urls=False)}
+    judged = []
+    for group in chosen.groups if chosen else GROUPS:
+        field, values = GROUPS[group]
+        totals = result.categories if field == "category" else result.languages
+        total = sum(totals.get(v, 0) for v in values)
+        if not total:
+            continue
+        part = [p for p in probes if p.channel_id in channels and in_group(channels[p.channel_id], group)]
+        g = score_source(SourceResult(source_id=sid, label="", channels_total=total),
+                         part, cfg.scoring, breadth=False)
+        result.groups[group] = {"score": g.score, "tested": g.channels_tested,
+                                "ok": g.channels_ok, "total": total}
+        # A sample that happened to hold one sports channel must not replace an
+        # earlier real test of sports; one where enough channels failed must.
+        if g.channels_tested >= min(cfg.scoring.min_channels, total):
+            judged.append(group)
     payload = result.to_dict()
     payload["probes"] = [p.to_dict() for p in probes]
-    db.add_run(sid, result.status.value, result.score, payload)
+    db.add_run(sid, result.status.value, result.score, payload, about=about, groups=tuple(judged))
     return payload
 
 
-async def run_benchmark(db: DB, cfg: Config, sid: str,
-                        sample_size: Optional[int] = None) -> dict[str, Any]:
+async def run_benchmark(db: DB, cfg: Config, sid: str, sample_size: Optional[int] = None,
+                        selection: Optional[Selection] = None) -> dict[str, Any]:
     if not db.get_source(sid):
         raise KeyError(f"source {sid} not found")
-    channels = channels_for(db, sid)
-    probes = await benchmark_channels(channels, cfg.benchmark, sample_size=sample_size,
+    chosen = chosen_for(db, sid, selection)
+    probes = await benchmark_channels(chosen.channels, cfg.benchmark, sample_size=sample_size,
                                       policy=cfg.network)
-    return build_and_store_result(db, cfg, sid, probes)
+    return build_and_store_result(db, cfg, sid, probes, chosen)
+
+
+def list_channels(db: DB, sid: str, selection: Selection, limit: Optional[int],
+                  offset: int) -> dict[str, Any]:
+    """The channels a selection means, and the choices this source offers."""
+    channels, favorites, tried = channels_for(db, sid, urls=False), db.favorite_ids(sid), db.tried_ids(sid)
+    picked = choose(channels, selection, favorites, tried).channels
+    page = picked[offset:] if limit is None else picked[offset:offset + limit]
+    return {
+        "total": len(picked),
+        "channels": [{**{k: getattr(c, k) for k in _STORED if k != "url"},
+                      "favorite": c.id in favorites, "tried": c.id in tried} for c in page],
+        "choices": {
+            "all": len(channels),
+            "favorites": sum(c.id in favorites for c in channels),
+            "groups": {g: n for g in GROUPS if (n := sum(in_group(c, g) for c in channels))},
+            "categories": tally(channels, "category"),
+        },
+    }
 
 
 def dashboard_data(db: DB) -> dict[str, Any]:
@@ -140,9 +174,17 @@ def dashboard_data(db: DB) -> dict[str, Any]:
             res = run["result"]
             res["source_id"] = s["id"]
             res["channels_total"] = s["channels_total"]      # the playlist may be newer
-            results.append(res)
         else:
-            results.append(_untrusted_result(s, db.latest_run(s["id"], trusted=False)))
+            res = _untrusted_result(s, db.latest_run(s["id"], trusted=False))
+            if not res["legacy"] and db.count_runs(s["id"]):
+                res["notes"].append("Only chosen channels were tested so far. "
+                                    "Press Test to score the whole source.")
+        res["groups"] = dict(res.get("groups") or {})
+        for group in GROUPS:
+            if newest := db.latest_group_run(s["id"], group):
+                res["groups"][group] = {**newest["result"]["groups"][group],
+                                        "created_at": newest["created_at"]}
+        results.append(res)
 
     ranked = _rank_dicts(results)
 

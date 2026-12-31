@@ -66,6 +66,24 @@ CREATE TABLE IF NOT EXISTS run_channels (
     FOREIGN KEY(run_id) REFERENCES runs(id) ON DELETE CASCADE,
     FOREIGN KEY(channel_id) REFERENCES channels(id) ON DELETE CASCADE
 );
+CREATE TABLE IF NOT EXISTS favorite_channels (
+    channel_id INTEGER PRIMARY KEY,
+    added_at REAL NOT NULL,
+    FOREIGN KEY(channel_id) REFERENCES channels(id) ON DELETE CASCADE
+);
+-- Results of chosen channels only. They never decide a source's score.
+CREATE TABLE IF NOT EXISTS partial_runs (
+    run_id INTEGER PRIMARY KEY,
+    about TEXT NOT NULL,                 -- which channels, for display
+    FOREIGN KEY(run_id) REFERENCES runs(id) ON DELETE CASCADE
+);
+-- Results that tested enough channels of a kind, without leaving any out of the draw.
+CREATE TABLE IF NOT EXISTS run_groups (
+    run_id INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    PRIMARY KEY(run_id, kind),
+    FOREIGN KEY(run_id) REFERENCES runs(id) ON DELETE CASCADE
+);
 CREATE INDEX IF NOT EXISTS run_channels_by_channel ON run_channels(channel_id);
 CREATE INDEX IF NOT EXISTS channels_by_source ON channels(source_id);
 CREATE TABLE IF NOT EXISTS vault (name TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -87,6 +105,9 @@ _CONTENT = {
     "archived_sources": ("source_id", "archived_at"),
     "removed_channels": ("channel_id", "removed_at"),
     "run_channels": ("run_id", "position", "channel_id"),
+    "favorite_channels": ("channel_id", "added_at"),
+    "partial_runs": ("run_id", "about"),
+    "run_groups": ("run_id", "kind"),
 }
 
 
@@ -427,9 +448,12 @@ class DB:
             for c in channels])
         self._conn.commit()
 
-    def get_channels(self, sid: str, include_removed: bool = False) -> list[dict[str, Any]]:
+    def get_channels(self, sid: str, include_removed: bool = False,
+                     urls: bool = True) -> list[dict[str, Any]]:
+        """`urls=False` leaves the addresses out, which spares decrypting them."""
+        cols = ",".join("c." + k for k in _CONTENT["channels"] if urls or k != "url")
         rows = self._conn.execute(
-            "SELECT c.*, r.channel_id IS NOT NULL AS removed FROM channels c"
+            f"SELECT {cols}, r.channel_id IS NOT NULL AS removed FROM channels c"
             " LEFT JOIN removed_channels r ON r.channel_id=c.id WHERE c.source_id=?"
             + ("" if include_removed else " AND r.channel_id IS NULL") + " ORDER BY c.id",
             (sid,)).fetchall()
@@ -482,9 +506,36 @@ class DB:
             raise
         return count
 
+    def set_favorite(self, sid: str, channel_id: int, on: bool) -> bool:
+        """False if the source has no such channel."""
+        if not self._conn.execute("SELECT 1 FROM channels WHERE id=? AND source_id=?",
+                                  (channel_id, sid)).fetchone():
+            return False
+        if on:
+            self._conn.execute("INSERT OR IGNORE INTO favorite_channels VALUES(?,?)",
+                               (channel_id, time.time()))
+        else:
+            self._conn.execute("DELETE FROM favorite_channels WHERE channel_id=?", (channel_id,))
+        self._conn.commit()
+        return True
+
+    def favorite_ids(self, sid: str) -> set[int]:
+        return {r[0] for r in self._conn.execute(
+            "SELECT f.channel_id FROM favorite_channels f JOIN channels c ON c.id=f.channel_id"
+            " WHERE c.source_id=?", (sid,))}
+
+    def tried_ids(self, sid: str) -> set[int]:
+        """Channels that appear in any reliable result, whatever the outcome."""
+        return {r[0] for r in self._conn.execute(
+            "SELECT DISTINCT l.channel_id FROM runs r JOIN run_channels l ON l.run_id=r.id"
+            " WHERE r.source_id=? AND l.channel_id IS NOT NULL", (sid,))}
+
     # --- runs ---
     def add_run(self, sid: str, status: str, score: Optional[float],
-                result: dict[str, Any]) -> int:
+                result: dict[str, Any], *, about: Optional[str] = None,
+                groups: tuple[str, ...] = ()) -> int:
+        """`about` marks a result of chosen channels only; `groups` are the kinds
+        of channels that this result can judge."""
         cur = self._conn.execute(
             "INSERT INTO runs(source_id,created_at,status,score,result_json)"
             " VALUES(?,?,?,?,?)",
@@ -495,15 +546,30 @@ class DB:
         run_id = int(cur.lastrowid)
         self._conn.executemany("INSERT INTO run_channels VALUES(?,?,?)", [
             (run_id, i, p.get("channel_id")) for i, p in enumerate(result.get("probes") or [])])
+        if about is not None:
+            self._conn.execute("INSERT INTO partial_runs VALUES(?,?)", (run_id, about))
+        self._conn.executemany("INSERT INTO run_groups VALUES(?,?)", [(run_id, g) for g in groups])
         self._conn.commit()
         return run_id
 
     def latest_run(self, sid: str, trusted: Optional[bool] = None) -> Optional[dict[str, Any]]:
-        """Newest result; optionally only trusted, or only legacy, ones."""
+        """Newest result of the whole source; optionally only trusted, or only
+        legacy, ones."""
         cond = {None: "", True: f" AND {_IS_TRUSTED}", False: f" AND NOT ({_IS_TRUSTED})"}[trusted]
         r = self._conn.execute(
-            f"SELECT * FROM runs WHERE source_id=?{cond} ORDER BY created_at DESC, id DESC LIMIT 1",
-            (sid,)).fetchone()
+            f"SELECT * FROM runs WHERE source_id=?{cond}"
+            " AND id NOT IN (SELECT run_id FROM partial_runs)"
+            " ORDER BY created_at DESC, id DESC LIMIT 1", (sid,)).fetchone()
+        return self._opened(r)
+
+    def latest_group_run(self, sid: str, kind: str) -> Optional[dict[str, Any]]:
+        """Newest result that can judge one kind of channel."""
+        return self._opened(self._conn.execute(
+            "SELECT r.* FROM runs r JOIN run_groups g ON g.run_id=r.id"
+            " WHERE r.source_id=? AND g.kind=? ORDER BY r.created_at DESC, r.id DESC LIMIT 1",
+            (sid, kind)).fetchone())
+
+    def _opened(self, r: Optional[sqlite3.Row]) -> Optional[dict[str, Any]]:
         if not r:
             return None
         d = _convert(self.cipher, "runs", dict(r), seal=False)
@@ -515,7 +581,8 @@ class DB:
 
     def list_runs(self, sid: str, limit: int = 200, offset: int = 0) -> list[dict[str, Any]]:
         rows = self._conn.execute(
-            f"SELECT id,created_at,status,score,{_IS_TRUSTED} AS trusted FROM runs"
+            f"SELECT id,created_at,status,score,{_IS_TRUSTED} AS trusted,"
+            " (SELECT about FROM partial_runs WHERE run_id=runs.id) AS about FROM runs"
             " WHERE source_id=? ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?",
             (sid, limit, offset)).fetchall()
         out = []
