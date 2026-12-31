@@ -26,7 +26,7 @@ from .redact import install_log_redaction, sanitize
 from .security import SecurityMiddleware, session_token
 from .selection import Selection
 from .service import (NeedsConfirmation, dashboard_data, fetch_playlist, import_playlist,
-                      list_channels, list_versions, run_benchmark)
+                      list_channels, list_versions, run_benchmark, trend)
 
 _STATIC = Path(__file__).resolve().parent / "static"
 
@@ -382,6 +382,20 @@ async def api_answer(pair: Annotated[list[Annotated[str, Field(max_length=500)]]
         raise HTTPException(400, "Two different names are needed.")
     db.decide_names(a, b, same)
     return {"pair": [a, b], "same": same}
+
+
+@app.get("/api/sources/{sid}/trend")
+async def api_source_trend(sid: str) -> dict:
+    if not db.get_source(sid):
+        raise HTTPException(404, "source not found")
+    return sanitize(await asyncio.to_thread(trend, db, cfg, sid))
+
+
+@app.get("/api/sources/{sid}/channels/{channel_id}/trend")
+async def api_channel_trend(sid: str, channel_id: int) -> dict:
+    if not db.get_source(sid) or not db.has_channel(sid, channel_id):
+        raise HTTPException(404, "channel not found")
+    return sanitize(await asyncio.to_thread(trend, db, cfg, sid, channel_id))
 
 
 @app.put("/api/sources/{sid}/channels/{channel_id}/separate")

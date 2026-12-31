@@ -6,6 +6,7 @@ import json
 import time
 import uuid
 from collections import defaultdict
+from statistics import mean
 from typing import Any, Optional
 
 from .categorize import classify_all, tally
@@ -19,8 +20,9 @@ from .net.safe_fetch import fetch_text
 from .redact import sanitize
 from .selection import GROUPS, Chosen, Selection, choose, in_group
 from .analysis.benchmark import benchmark_channels
-from .analysis.channels import Measured, score_channel
+from .analysis.channels import Measured, score_channel, score_test
 from .analysis.scoring import score_source
+from .analysis.trends import HISTORY_DAYS, by_hour, change, separate_times
 from .versions import group, order, pair, verdict
 
 
@@ -160,7 +162,11 @@ def channel_scores(db: DB, cfg: Config, sid: str) -> dict[int, dict[str, Any]]:
     for at, cid, p in db.channel_tests(sid, since):
         if cid in tests:                  # else stored since the line above
             tests[cid].append((at, Measured.of(p)))
-    return {cid: score_channel(t, cfg.scoring, now, last[cid]) for cid, t in tests.items()}
+    scores = {cid: score_channel(t, cfg.scoring, now, last[cid]) for cid, t in tests.items()}
+    for cid, s in scores.items():
+        if not s["tests"] and last[cid] >= since:
+            s["why"] = "Not tested: this app refused the address. See History for the reason."
+    return scores
 
 
 def list_channels(db: DB, cfg: Config, sid: str, selection: Selection, limit: Optional[int] = None,
@@ -184,6 +190,45 @@ def list_channels(db: DB, cfg: Config, sid: str, selection: Selection, limit: Op
             "groups": {g: n for g in GROUPS if (n := sum(in_group(c, g) for c in channels))},
             "categories": tally(channels, "category"),
         },
+    }
+
+
+# The smallest changes worth reporting: points, and seconds with a share.
+_POINTS, _SECONDS, _SHARE = 10.0, 0.5, 0.25
+
+
+def trend(db: DB, cfg: Config, sid: str, channel_id: Optional[int] = None) -> dict[str, Any]:
+    """How one channel, or a whole source, developed. For a source each test is
+    compared with the same channel's own average, so that testing other
+    channels than before does not look like a change."""
+    now = time.time()
+    scores: dict[int, list[tuple[float, float]]] = defaultdict(list)
+    starts: dict[int, list[tuple[float, float]]] = defaultdict(list)
+    tests = []
+    for at, cid, p in db.channel_tests(sid, now - HISTORY_DAYS * 86400, channel_id):
+        m = Measured.of(p)
+        score = score_test(m, cfg.scoring)
+        if score is not None:
+            scores[cid].append((at, score))
+        if m.time_to_first_frame_s is not None:
+            starts[cid].append((at, m.time_to_first_frame_s))
+        if channel_id is not None:
+            tests.append({"at": at, "score": None if score is None else round(score, 1),
+                          **m._asdict(), "error": p.get("error")})
+
+    def together(series: dict[int, list[tuple[float, float]]]) -> list[tuple[float, float]]:
+        repeated = [s for s in series.values() if len(separate_times(s)) >= 2]
+        if channel_id is not None or not repeated:
+            return [x for s in series.values() for x in s]
+        level = mean(v for s in repeated for _, v in s)
+        return [(t, v - mean(x for _, x in s) + level) for s in repeated for t, v in s]
+    overall = together(scores)
+    return {
+        "quality": change(overall, now, _POINTS),
+        "startup": change(together(starts), now, _SECONDS, _SHARE),
+        "hours": by_hour(overall, now, _POINTS),
+        "tests": sorted(tests, key=lambda t: -t["at"])[:50],
+        "tests_total": len(tests) if channel_id is not None else sum(map(len, scores.values())),
     }
 
 

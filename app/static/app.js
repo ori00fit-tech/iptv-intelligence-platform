@@ -121,10 +121,34 @@ async function showHistory(sid){
         :`<span class="pill LEGACY_UNTRUSTED">LEGACY_UNTRUSTED</span>`}</td>
      <td>${r.trust==="TRUSTED"?fmt(r.score):`<s class="muted">${fmt(r.score)}</s>`}</td></tr>`).join("")
     ||`<tr><td colspan="3" class="muted">No runs yet.</td></tr>`;
-  $("#runDetail").classList.add("hidden");
+  $("#runDetail").classList.add("hidden");$("#srcTrend").innerHTML="";
+  api(`/api/sources/${sid}/trend`).then(d=>{
+    if($("#histTable").dataset.sid===sid&&d.tests_total)$("#srcTrend").innerHTML=trendHtml(d);});
+  $("#histTable").dataset.sid=sid;
   $$("#histTable [data-rid]").forEach(b=>b.onclick=()=>showRun(sid,b.dataset.rid));
   $("#historyPanel").classList.remove("hidden");
   $("#historyPanel").scrollIntoView({behavior:"smooth"});
+}
+const DAYPART={night:"Night 0–6",morning:"Morning 6–12",afternoon:"Afternoon 12–18",evening:"Evening 18–24"};
+function trendHtml(d){
+  const line=(c,good,bad,same,unit)=>c===null?"":`<div>${c.direction===0?"":c.direction>0===(unit==="")?"▲ ":"▼ "}<b>${
+    c.direction===0?same:c.direction>0?good:bad}</b> <span class="muted sm">last 7 days ${esc(c.recent)}${unit}, before ${
+    esc(c.before)}${unit}</span></div>`;
+  const weak=d.hours.filter(h=>h.weak).map(h=>DAYPART[h.part]);
+  return `<div class="trendbox">`+
+    (d.quality||d.startup?line(d.quality,"Better than before","Worse than before","No clear change in quality","")+
+      line(d.startup,"Starts slower than before","Starts faster than before","No clear change in startup"," s")
+      :`<div class="muted sm">Too few tests for a comparison. It needs tests at 4 separate times in the last
+        7 days, and at 4 before that.</div>`)+
+    (weak.length?`<div>▼ <b>Weaker: ${esc(weak.join(", "))}</b></div>`:"")+
+    `<table class="hours">${d.hours.map(h=>`<tr${h.weak?' class="warn"':""}><td>${esc(DAYPART[h.part])}</td>
+      <td>${h.average==null?"—":esc(h.average)}</td><td class="muted sm">${esc(h.times)}×${
+      h.enough?"":" · too few"}</td></tr>`).join("")}</table>`+
+    d.tests.map(t=>`<div class="sm">${esc(new Date(t.at*1000).toLocaleString())} · <b>${t.score==null?"not fully measured":esc(t.score)}</b>${
+      t.time_to_first_frame_s==null?"":` · ${esc(t.time_to_first_frame_s)} s`}${
+      t.error&&!t.played?`<div class="reason">${esc(t.error)}</div>`:""}</div>`).join("")+
+    (d.tests_total>d.tests.length&&d.tests.length?`<div class="muted sm">Latest ${esc(d.tests.length)} of ${esc(d.tests_total)}</div>`:"")+
+    `</div>`;
 }
 async function showRun(sid,rid){
   const run=await api(`/api/sources/${sid}/history/${rid}`);
@@ -192,7 +216,8 @@ async function listChannels(more=false){
       <button class="star${ch.favorite?" on":""}" data-star="${esc(ch.id)}" aria-pressed="${ch.favorite}"
         aria-label="Favorite">${ch.favorite?"★":"☆"}</button>
       <div><b>${fmt(ch.name)}</b><div class="muted sm">${fmt(ch.category)}</div>
-        ${ch.tried?quality(ch.quality):""}</div>
+        ${ch.tried?quality(ch.quality)+`<button class="linkbtn sm" data-trend="${esc(ch.id)}">Over time</button>`:""}
+        <div class="trend hidden"></div></div>
       <button class="linkbtn" data-one="${esc(ch.id)}">Test</button></div>`).join("");
   if(more)$("#chList").insertAdjacentHTML("beforeend",html);
   else $("#chList").innerHTML=html||`<p class="hint">No channel matches this choice.</p>`;
@@ -205,6 +230,13 @@ function chCount(){
 }
 $("#chList").onclick=async e=>{
   const one=e.target.closest("[data-one]"),star=e.target.closest("[data-star]");
+  const over=e.target.closest("[data-trend]");
+  if(over){
+    const box=$(".trend",over.parentElement);
+    if(!box.classList.toggle("hidden"))
+      box.innerHTML=trendHtml(await api(`/api/sources/${CH.sid}/channels/${over.dataset.trend}/trend`));
+    return;
+  }
   if(one)return startJob(CH.sid,{channel_id:Number(one.dataset.one)});
   if(!star)return;
   const on=star.getAttribute("aria-pressed")!=="true";

@@ -529,10 +529,13 @@ class DB:
             raise
         return count
 
+    def has_channel(self, sid: str, channel_id: int) -> bool:
+        return self._conn.execute("SELECT 1 FROM channels WHERE id=? AND source_id=?",
+                                  (channel_id, sid)).fetchone() is not None
+
     def set_favorite(self, sid: str, channel_id: int, on: bool) -> bool:
         """False if the source has no such channel."""
-        if not self._conn.execute("SELECT 1 FROM channels WHERE id=? AND source_id=?",
-                                  (channel_id, sid)).fetchone():
+        if not self.has_channel(sid, channel_id):
             return False
         if on:
             self._conn.execute("INSERT OR IGNORE INTO favorite_channels VALUES(?,?)",
@@ -555,8 +558,7 @@ class DB:
 
     def set_separate(self, sid: str, channel_id: int, on: bool) -> bool:
         """False if the source has no such channel."""
-        if not self._conn.execute("SELECT 1 FROM channels WHERE id=? AND source_id=?",
-                                  (channel_id, sid)).fetchone():
+        if not self.has_channel(sid, channel_id):
             return False
         self._conn.execute("INSERT OR IGNORE INTO separate_channels VALUES(?)" if on else
                            "DELETE FROM separate_channels WHERE channel_id=?", (channel_id,))
@@ -626,20 +628,22 @@ class DB:
             d["result"] = {}
         return d
 
-    def channel_tests(self, sid: str, since: float) -> Iterator[tuple[float, int, dict[str, Any]]]:
-        """(time, channel id, measurement) for each test known to belong to a channel."""
+    def channel_tests(self, sid: str, since: float, channel_id: Optional[int] = None) -> Iterator[tuple[float, int, dict[str, Any]]]:
+        """(time, channel id, measurement) for each test known to belong to a
+        channel. Channels this app refused to contact were not tested."""
         links: dict[int, list[tuple[int, int]]] = {}
         for run_id, position, cid in self._conn.execute(
                 "SELECT l.run_id,l.position,l.channel_id FROM run_channels l"
                 " JOIN runs r ON r.id=l.run_id WHERE r.source_id=? AND r.created_at>=?"
-                " AND l.channel_id IS NOT NULL", (sid, since)):
+                " AND l.channel_id IS NOT NULL AND (? IS NULL OR l.channel_id=?)",
+                (sid, since, channel_id, channel_id)):
             links.setdefault(run_id, []).append((position, cid))
         for run_id, where in links.items():
             run = self._opened(self._conn.execute(
                 "SELECT * FROM runs WHERE id=?", (run_id,)).fetchone())
             probes = run["result"].get("probes") or [] if run else []
             for i, cid in where:
-                if i < len(probes):
+                if i < len(probes) and probes[i].get("status") != "NOT_TESTED":
                     yield run["created_at"], cid, probes[i]
 
     def last_tested(self, sid: str) -> dict[int, float]:

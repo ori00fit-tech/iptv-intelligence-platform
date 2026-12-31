@@ -13,7 +13,7 @@ from .scoring import channel_stability, normalize
 DAY = 86400
 # Tests closer together than this see the same conditions, so they add to the
 # score but not to the confidence.
-_SEPARATE_S = 3600
+SEPARATE_S = 3600
 
 
 class Measured(NamedTuple):
@@ -43,10 +43,20 @@ def _parts(p: Measured, cfg: ScoringConfig) -> Optional[dict[str, float]]:
     return {k: parts[k] for k in weights}
 
 
+def score_test(p: Measured, cfg: ScoringConfig) -> Optional[float]:
+    """One test alone, 0..100; None if it played but was not fully measured."""
+    if not p.played:
+        return 0.0
+    parts = _parts(p, cfg)
+    if parts is None:
+        return None
+    return 100 * p.played * sum(parts[k] * w for k, w in cfg.channel.weights.items())
+
+
 def _separate(times: list[float]) -> int:
     count, last = 0, None
     for t in sorted(times):
-        if last is None or t - last >= _SEPARATE_S:
+        if last is None or t - last >= SEPARATE_S:
             count, last = count + 1, t
     return count
 

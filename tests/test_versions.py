@@ -225,7 +225,7 @@ def test_over_http(client):
 
 @pytest.mark.skipif(not HAS_PLAYWRIGHT, reason="needs node + playwright")
 def test_versions_on_a_phone(live, tmp_path):
-    srv = live()
+    srv = live(["127.0.0.1:9"])                          # allowed, but nobody answers
     script = """
 const {chromium, devices} = require('playwright');
 (async () => {
@@ -251,7 +251,7 @@ const {chromium, devices} = require('playwright');
   for (let i = 0; i < 2; i++) {
     await p.click('.ver:first-child [data-testall]');
     await p.waitForFunction(n => [...document.querySelectorAll('.ver:first-child .pickrow')]
-      .every(e => e.innerText.includes(n)), i ? '2 tests' : '1 of at least 2');
+      .every(e => new RegExp(n, 'i').test(e.innerText)), i ? 'confidence 2 tests' : '1 of at least 2');
     await p.waitForFunction(() => activeJob === null && QUEUE.length === 0);
   }
   out.runs = await p.evaluate(async () => { let n = 0; for (const s of STATE.sources)

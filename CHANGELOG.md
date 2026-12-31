@@ -21,6 +21,9 @@ All notable changes to IPTV Intelligence.
   the best one and the reason (Compare → "Best version of each channel"). Names
   that only might mean the same channel are asked about, never merged; every
   answer can be undone.
+- Changes over time, for a channel ("Over time") and a source ("History"): better
+  or worse than before, slower or faster to start, and weak hours of the day. A
+  change is reported only when it is large and unlikely to be chance.
 - Favorite channels. They survive playlist updates and are part of backups.
 
 ### Fixed

@@ -12,7 +12,7 @@ from app.database import DB
 from app.models import Channel, ProbeResult, TestStatus
 from app.selection import Selection
 from app.service import (build_and_store_result, channels_for, chosen_for, import_playlist,
-                         list_channels)
+                         list_channels, trend)
 from tests.conftest import write_config
 from tests.test_channels import U, good, m3u
 from tests.test_security_web import HAS_PLAYWRIGHT, NODE
@@ -134,6 +134,21 @@ def test_scores_come_from_every_kind_of_test_and_follow_the_channel(db, monkeypa
     # Only old tests: known to have been tested, but no score.
     monkeypatch.setattr("app.service.time.time", lambda t=time.time() + 60 * DAY: t)
     assert quality()["A"]["why"] == "No test in the last 30 days"
+
+
+def test_a_refused_address_is_not_a_failure(db):
+    """Blocked by this app's own rules, which says nothing about the channel."""
+    sid = import_playlist(db, "S", m3u(("A", U + "1.ts"), ("B", U + "2.ts")))["source_id"]
+
+    def refused(c):
+        return ProbeResult(url=c.url, name=c.name, channel_id=c.id, error="Not tested: blocked")
+    a, b = channels_for(db, sid)
+    for probe in (good, good, refused, refused):
+        build_and_store_result(db, CFG, sid, [probe(a, **PERFECT) if probe is good else probe(a), refused(b)])
+    x, y = (c["quality"] for c in list_channels(db, CFG, sid, Selection())["channels"])
+    assert (x["score"], x["tests"]) == (100, 2)
+    assert y["score"] is None and "refused" in y["why"] and y["play_ratio"] is None
+    assert trend(db, CFG, sid, b.id)["tests_total"] == 0
 
 
 def test_v020_results_never_reach_a_channel_score(db, tmp_path):

@@ -125,6 +125,10 @@ tbody tr:hover{background:#0f1726}
 .conf-high{background:rgba(48,214,160,.15);color:var(--accent2)}
 .conf-medium{background:rgba(79,157,255,.15);color:var(--accent)}
 .conf-low{background:rgba(245,166,35,.15);color:var(--warn)}
+.trendbox{padding:10px 0;font-size:14px}
+#srcTrend .trendbox{padding:12px 14px;border-bottom:1px solid var(--line)}
+.hours{width:auto;min-width:0;margin:8px 0}
+.hours td{padding:3px 14px 3px 0;border:0;font-size:13px}
 .ver{border-bottom:6px solid var(--line);padding:8px 0}
 .ver-head,.ask{display:flex;align-items:center;gap:10px;padding:6px 14px}
 .ver-head h3{flex:1;min-width:0;margin:0;font-size:15px;overflow-wrap:anywhere}
