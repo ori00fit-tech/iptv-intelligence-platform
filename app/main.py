@@ -491,7 +491,8 @@ async def api_export(format: str = "json") -> Response:
     data = dashboard_data(db)["sources"]
     fmt = format.lower()
     if fmt == "json":
-        return Response(export.to_json(data), media_type="application/json",
+        comparison = await asyncio.to_thread(compare_sources_across, db, cfg)
+        return Response(export.to_json(data, comparison), media_type="application/json",
                         headers={"Content-Disposition":
                                  "attachment; filename=iptv_report.json"})
     if fmt == "csv":
@@ -499,7 +500,8 @@ async def api_export(format: str = "json") -> Response:
                         headers={"Content-Disposition":
                                  "attachment; filename=iptv_report.csv"})
     if fmt == "pdf":
-        return Response(export.to_pdf(data), media_type="application/pdf",
+        comparison = await asyncio.to_thread(compare_sources_across, db, cfg)
+        return Response(export.to_pdf(data, comparison), media_type="application/pdf",
                         headers={"Content-Disposition":
                                  "attachment; filename=iptv_report.pdf"})
     raise HTTPException(400, "format must be json, csv or pdf")

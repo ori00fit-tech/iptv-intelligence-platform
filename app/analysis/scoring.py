@@ -95,10 +95,14 @@ def score_source(
     source.metrics = {
         "avg_connect_s": avg("connect_s", [p.connect_s for p in tested], 3),
         "avg_startup_s": startup,
+        "avg_ttfb_s": avg("ttfb_s", [p.ttfb_s for p in tested], 3),
+        "avg_decode_delay_s": avg("decode_delay_s", [p.decode_delay_s for p in tested], 3),
         "avg_bitrate_kbps": bitrate,
         "avg_resolution_p": resolution,
         "avg_rebuffer_pct": avg("rebuffer_pct", [
             None if p.rebuffer_ratio is None else p.rebuffer_ratio * 100 for p in tested]),
+        "avg_longest_stall_s": avg("longest_stall_s", [p.longest_stall_s for p in tested]),
+        "avg_recoveries": avg("recoveries", [p.recoveries for p in tested]),
         "avg_interruptions": avg("interruptions", [p.interruptions for p in tested]),
         "avg_playback_errors": avg("playback_errors", [p.playback_errors for p in tested]),
         "reachable_ratio": round(len(reachable) / len(attempted), 3) if attempted else None,

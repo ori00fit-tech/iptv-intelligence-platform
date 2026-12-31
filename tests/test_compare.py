@@ -1,4 +1,6 @@
 """Cross-source comparison: which source serves each shared channel best."""
+import json
+
 import pytest
 
 from app.analysis.compare import compare_sources
@@ -141,3 +143,59 @@ def test_compare_endpoint_is_reachable(client):
     body = r.json()
     assert set(body) >= {"channels", "shared", "summary"}
     assert isinstance(body["channels"], list)
+
+
+# ---------- A4.2: new metrics and the comparison section in reports ----------
+
+def test_reports_carry_the_new_benchmark_metrics():
+    from app import export
+    row = {"label": "a", "metrics": {"avg_ttfb_s": 0.4, "avg_decode_delay_s": 0.1,
+                                     "avg_longest_stall_s": 2.0, "avg_recoveries": 1.0}}
+    head, line = export.to_csv([row]).splitlines()[:2]
+    got = dict(zip(head.split(","), line.split(",")))
+    assert got["avg_ttfb_s"] == "0.4" and got["avg_decode_delay_s"] == "0.1"
+    assert got["avg_longest_stall_s"] == "2.0" and got["avg_recoveries"] == "1.0"
+    # A run from before these existed shows UNKNOWN, never a fabricated number.
+    old = export.to_csv([{"label": "b", "metrics": {"avg_startup_s": 1.0}}]).splitlines()[1]
+    assert dict(zip(head.split(","), old.split(",")))["avg_ttfb_s"] == "UNKNOWN"
+
+
+def test_json_report_includes_the_comparison():
+    from app import export
+    comparison = {"channels": [{"display": "beIN 1", "best": {"label": "Fast", "score": 90.0},
+                                "spread": 30.0}], "shared": 1, "summary": []}
+    out = json.loads(export.to_json([{"label": "Fast", "metrics": {}}], comparison))
+    assert out["comparison"]["channels"][0]["display"] == "beIN 1"
+    # Without a comparison the key is simply absent (old behavior unchanged).
+    assert "comparison" not in json.loads(export.to_json([{"label": "x", "metrics": {}}]))
+
+
+def test_pdf_renders_with_a_comparison():
+    from app import export
+    comparison = {"channels": [{"display": "beIN 1", "best": {"label": "Fast", "score": 90.0},
+                                "spread": 30.0}], "shared": 1, "summary": []}
+    assert export.to_pdf([{"label": "Fast", "metrics": {}}], comparison).startswith(b"%PDF")
+
+
+def test_export_endpoint_serves_json_with_comparison(client):
+    r = client.get("/api/export?format=json")
+    assert r.status_code == 200
+    assert "comparison" in r.json()
+    assert client.get("/api/export?format=pdf").content.startswith(b"%PDF")
+
+
+def test_score_source_aggregates_the_new_metrics():
+    from app.analysis.scoring import score_source
+    from app.models import ProbeResult, SourceResult, TestStatus
+
+    def probe(**kw):
+        return ProbeResult(url="x", status=TestStatus.STREAM_TESTED, repeats_done=3, repeats_ok=3,
+                           time_to_first_frame_s=1.0, avg_bitrate_kbps=5000, height=1080,
+                           rebuffer_ratio=0.0, interruptions=0, playback_errors=0, **kw)
+    src = score_source(SourceResult(source_id="s", label="S", channels_total=2),
+                       [probe(ttfb_s=0.4, decode_delay_s=0.2, longest_stall_s=2.0, recoveries=1),
+                        probe(ttfb_s=0.6, decode_delay_s=0.4, longest_stall_s=0.0, recoveries=0)],
+                       CFG.scoring, breadth=False)
+    m = src.metrics
+    assert m["avg_ttfb_s"] == 0.5 and m["avg_decode_delay_s"] == 0.3
+    assert m["avg_longest_stall_s"] == 1.0 and m["avg_recoveries"] == 0.5
