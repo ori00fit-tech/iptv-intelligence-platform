@@ -17,9 +17,18 @@ import yaml
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def write_config(folder: Path, port: int = 8000, allow: list[str] | None = None) -> Path:
+def pytest_sessionfinish(session):
+    """CI sets this so that a missing tool fails the run instead of hiding tests."""
+    reporter = session.config.pluginmanager.get_plugin("terminalreporter")
+    if os.environ.get("REQUIRE_ALL_TESTS") and reporter.stats.get("skipped"):
+        reporter.write_line("\nTests were skipped, but REQUIRE_ALL_TESTS is set.", red=True)
+        session.exitstatus = 1
+
+
+def write_config(folder: Path, port: int = 8000, allow: list[str] | None = None,
+                 server: dict | None = None) -> Path:
     raw = yaml.safe_load((ROOT / "config.yaml").read_text(encoding="utf-8"))
-    raw["server"].update(host="127.0.0.1", port=port)
+    raw["server"].update(host="127.0.0.1", port=port, **(server or {}))
     raw["database"]["path"] = str(folder / "test.db")
     raw["logging"]["file"] = str(folder / "test.log")
     raw["benchmark"].update(sample_seconds=2, timeout_seconds=8, repeats=1)
@@ -121,14 +130,14 @@ def client():
 
 class LiveApp:
     """The real application, started with run.py in its own process."""
-    def __init__(self, folder: Path, allow: list[str]):
+    def __init__(self, folder: Path, allow: list[str], server: dict | None = None):
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             self.port = s.getsockname()[1]
         self.folder = folder
-        self.base = f"http://127.0.0.1:{self.port}"
+        self.base = f"{'https' if server else 'http'}://127.0.0.1:{self.port}"
         env = {**os.environ, "PYTHONIOENCODING": "utf-8",
-               "IPTV_INTELLIGENCE_CONFIG": str(write_config(folder, self.port, allow))}
+               "IPTV_INTELLIGENCE_CONFIG": str(write_config(folder, self.port, allow, server))}
         self.lines: list[str] = []
         self._proc = subprocess.Popen(
             [sys.executable, str(ROOT / "run.py")], cwd=folder, env=env, text=True,
@@ -156,7 +165,7 @@ class LiveApp:
 
     def pair(self, name="phone") -> httpx.Client:
         before = self.pin()
-        c = httpx.Client(base_url=self.base, trust_env=False, timeout=60)
+        c = httpx.Client(base_url=self.base, trust_env=False, timeout=60, verify=False)
         r = c.post("/api/auth/login", json={"pin": before, "device_name": name})
         assert r.status_code == 200, r.text
         self._wait(lambda: self.pin() != before)
@@ -171,8 +180,8 @@ class LiveApp:
 def live(tmp_path):
     apps = []
 
-    def start(allow=()):
-        apps.append(LiveApp(tmp_path, list(allow)))
+    def start(allow=(), server=None):
+        apps.append(LiveApp(tmp_path, list(allow), server))
         return apps[-1]
     yield start
     for a in apps:

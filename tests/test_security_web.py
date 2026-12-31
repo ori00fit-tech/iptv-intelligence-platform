@@ -345,3 +345,18 @@ def test_live_app_end_to_end(live, serve, hls):
     for t in (body, log, srv.output, c.get("/api/export?format=json").text):
         assert_clean(t)
     assert not re.search(r"PIN .*\d{4}", log)
+
+
+def test_whole_app_over_https(live, tmp_path):
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2",
+                    "-subj", "/CN=127.0.0.1", "-keyout", "k.pem", "-out", "c.pem"],
+                   cwd=tmp_path, check=True, capture_output=True)
+    srv = live(server={"ssl_certfile": str(tmp_path / "c.pem"),
+                       "ssl_keyfile": str(tmp_path / "k.pem")})
+    c = srv.pair()
+    cookie, = c.cookies.jar
+    assert cookie.secure                          # never sent over plain HTTP
+    form = {"label": "tls", "playlist_text": "http://h.test/1"}
+    assert c.post("/api/sources/import", headers={"Origin": srv.base}, data=form).status_code == 200
+    assert c.post("/api/sources/import", headers={"Origin": "https://evil.test"},
+                  data=form).status_code == 403

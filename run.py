@@ -68,7 +68,9 @@ def main() -> None:
         # PIN lockout with X-Forwarded-For.
         uvicorn.run(app, host=cfg.host, port=cfg.port, proxy_headers=False,
                     server_header=False, ssl_certfile=cfg.ssl_certfile,
-                    ssl_keyfile=cfg.ssl_keyfile)
+                    ssl_keyfile=cfg.ssl_keyfile,
+                    # An open browser tab must not keep the app from stopping.
+                    timeout_graceful_shutdown=3)
 
 
 if __name__ == "__main__":

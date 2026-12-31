@@ -360,8 +360,12 @@ def test_command_line_backup_and_restore(live, tmp_path):
     bk, dec = tmp_path / "out" / "b.iptvbak", tmp_path / "decrypted.db"
 
     def run(*args, typed=""):
+        # On Windows getpass reads the console itself, which a test cannot type into.
+        start = ["run.py"] if os.name == "posix" else ["-c", (
+            "import getpass, runpy; getpass.getpass = lambda prompt: input();"
+            "runpy.run_path('run.py', run_name='__main__')")]
         return subprocess.run(
-            [sys.executable, "run.py", *map(str, args)], cwd=ROOT, input=typed,
+            [sys.executable, *start, *map(str, args)], cwd=ROOT, input=typed,
             env={**os.environ, "IPTV_INTELLIGENCE_CONFIG": str(tmp_path / "config.yaml")},
             capture_output=True, text=True, timeout=30, start_new_session=True)
     r = run("--backup", bk, typed=f"{PASS}\nother\n")

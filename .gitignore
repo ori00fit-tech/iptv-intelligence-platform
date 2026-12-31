@@ -8,3 +8,4 @@ samples/local_test.mp4
 *.iptvbak
 *.key
 *.pem
+dist/

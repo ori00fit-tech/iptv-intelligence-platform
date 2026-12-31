@@ -23,6 +23,16 @@ All notable changes to IPTV Intelligence.
 - `python-multipart` was missing, so a clean install could not start.
 - SSE viewers could miss events sent while history was being replayed.
 
+## [Unreleased] — 0.2.1 phase 5: automation
+
+### Added
+- GitHub Actions: tests on Python 3.11 to 3.13 (Linux) and 3.13 (Windows), a weekly
+  dependency vulnerability check, and a release ZIP that is started before upload.
+- `tools/build_zip.py` builds the same ZIP bytes from the same commit anywhere.
+
+### Fixed
+- The app did not stop while a browser was connected over HTTPS.
+
 ## [Unreleased] — 0.2.1 phase 4: data protection
 
 ### Added

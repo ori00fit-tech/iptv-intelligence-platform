@@ -216,6 +216,7 @@ iptv-intelligence/
 ```bash
 pip install -r requirements-dev.txt
 python -m pytest -q
+python tools/build_zip.py     # release ZIP of the last commit, in dist/
 ```
 
 ## Notes on responsible use
