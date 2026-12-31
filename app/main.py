@@ -20,6 +20,7 @@ from .analysis.probe import FFMPEG_MISSING, ffmpeg_missing
 from .crypto import Cipher, VaultError, create_key, is_sensitive, load_key
 from .database import DB, restorable_content
 from .jobs import JobManager, TooManyJobs
+from .monitor import monitor_loop, status as monitor_status
 from .net.policy import FetchError, SSRFError
 from .parsers.inventory import parse_inventory
 from .redact import install_log_redaction, sanitize
@@ -65,7 +66,19 @@ auth = AuthManager(db.connection, session_days=cfg.security.session_days,
 async def lifespan(_: FastAPI):
     install_log_redaction("uvicorn", "uvicorn.access", "uvicorn.error")
     announce_pin(auth.current_pin)
-    yield
+    stop = asyncio.Event()
+    task = (asyncio.create_task(monitor_loop(db, cfg, jobs, stop))
+            if cfg.monitor.enabled else None)
+    try:
+        yield
+    finally:
+        if task is not None:
+            stop.set()
+            task.cancel()
+            try:
+                await task
+            except (asyncio.CancelledError, Exception):
+                pass
 
 
 # Interactive docs are off: they load scripts from a public CDN.
@@ -174,6 +187,12 @@ async def api_compare() -> dict:
 async def api_alerts() -> dict:
     """Sources whose quality or availability has dropped, from run history."""
     return sanitize(await asyncio.to_thread(quality_alerts, db, cfg))
+
+
+@app.get("/api/monitor")
+async def api_monitor() -> dict:
+    """Periodic-monitoring settings and what a pass would test right now."""
+    return sanitize(monitor_status(db, cfg, jobs))
 
 
 def _update_args(source_id: str, confirm: bool) -> dict:

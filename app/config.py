@@ -90,12 +90,31 @@ class SecurityConfig:
 
 
 @dataclass
+class MonitorConfig:
+    """Optional periodic re-benchmarking. Off by default; when on it is bounded
+    so it never floods the network or crowds out a manual run."""
+    enabled: bool = False
+    interval_minutes: float = 360.0     # how often a pass wakes up
+    stale_hours: float = 24.0           # a source is due only if its last run is older
+    max_sources_per_pass: int = 3       # cap on how many sources one pass may test
+    sample_size: int | None = None      # channels per source; None means the source's default
+
+    def validate(self) -> None:
+        if self.interval_minutes < 1 or self.stale_hours < 0 or self.max_sources_per_pass < 1:
+            raise ValueError("monitor needs interval_minutes >= 1, stale_hours >= 0, "
+                             "max_sources_per_pass >= 1")
+        if self.sample_size is not None and self.sample_size < 1:
+            raise ValueError("monitor.sample_size must be >= 1 or absent")
+
+
+@dataclass
 class Config:
     host: str = "0.0.0.0"
     port: int = 8000
     db_path: Path = _ROOT / "data" / "iptv_intelligence.db"
     benchmark: BenchmarkConfig = field(default_factory=BenchmarkConfig)
     scoring: ScoringConfig = field(default_factory=ScoringConfig)
+    monitor: MonitorConfig = field(default_factory=MonitorConfig)
     log_level: str = "INFO"
     log_file: Path = _ROOT / "data" / "iptv_intelligence.log"
     mask_sensitive: bool = True
@@ -135,6 +154,7 @@ def load_config(path: str | Path | None = None) -> Config:
     logcfg = raw.get("logging", {})
     privacy = raw.get("privacy", {})
     sec = raw.get("security") or {}
+    mon = raw.get("monitor") or {}
     net = raw.get("network") or {}
     allow_private = net.get("allow_private_targets", False)
     if not isinstance(allow_private, bool):
@@ -171,6 +191,14 @@ def load_config(path: str | Path | None = None) -> Config:
             key_file=_key_path(sec.get("key_file")),
             max_upload_bytes=int(float(sec.get("max_upload_mb", 10)) * 1024 * 1024),
         ),
+        monitor=MonitorConfig(
+            enabled=bool(mon.get("enabled", False)),
+            interval_minutes=float(mon.get("interval_minutes", 360)),
+            stale_hours=float(mon.get("stale_hours", 24)),
+            max_sources_per_pass=int(mon.get("max_sources_per_pass", 3)),
+            sample_size=(None if mon.get("sample_size") in (None, "")
+                         else int(mon.get("sample_size"))),
+        ),
         network=NetworkPolicy.from_config(
             allow_private, net.get("allowed_private_targets") or []),
         ssl_certfile=server.get("ssl_certfile"),
@@ -178,6 +206,7 @@ def load_config(path: str | Path | None = None) -> Config:
     )
     cfg.scoring.validate()
     cfg.benchmark.validate()
+    cfg.monitor.validate()
     cfg.db_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.log_file.parent.mkdir(parents=True, exist_ok=True)
     return cfg
