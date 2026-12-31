@@ -5,7 +5,7 @@ import asyncio
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Annotated, Optional
+from typing import Annotated, Literal, Optional
 
 from fastapi import Body, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
@@ -352,16 +352,17 @@ async def api_delete_permanently(sid: str) -> dict:
 class ChannelQuery(Selection):
     limit: Optional[int] = Field(None, ge=1, le=1000)
     offset: int = Field(0, ge=0)
+    sort: Literal["playlist", "score"] = "playlist"
 
 
 @app.get("/api/sources/{sid}/channels")
 async def api_channels(sid: str, query: Annotated[ChannelQuery, Query()]) -> dict:
     if not db.get_source(sid):
         raise HTTPException(404, "source not found")
-    selection = Selection(**query.model_dump(exclude={"limit", "offset"}))
+    selection = Selection(**query.model_dump(exclude={"limit", "offset", "sort"}))
     # In a thread: a long playlist must not hold up a measurement that is running.
-    return sanitize(await asyncio.to_thread(list_channels, db, sid, selection,
-                                            query.limit, query.offset))
+    return sanitize(await asyncio.to_thread(list_channels, db, cfg, sid, selection,
+                                            query.limit, query.offset, query.sort == "score"))
 
 
 @app.put("/api/sources/{sid}/channels/{channel_id}/favorite")

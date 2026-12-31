@@ -36,13 +36,40 @@ class BenchmarkConfig:
 
 
 @dataclass
+class ChannelScoringConfig:
+    """How one channel is scored from its recent tests."""
+    weights: dict[str, float] = field(default_factory=lambda: {
+        "stability": 0.40, "stream_startup": 0.25, "resolution": 0.20, "bitrate": 0.15})
+    window_days: int = 30
+    fresh_days: int = 7
+    max_tests: int = 20
+    min_tests: int = 2
+    medium_tests: int = 3
+    high_tests: int = 6
+
+    def validate(self) -> None:
+        known = {"stability", "stream_startup", "resolution", "bitrate"}
+        if set(self.weights) != known or not all(w >= 0 for w in self.weights.values()) \
+                or abs(sum(self.weights.values()) - 1) > 1e-6:
+            raise ValueError(f"scoring.channel.weights must be {', '.join(sorted(known))}, "
+                             "none negative, and sum to 1.0")
+        if not 1 <= self.min_tests <= self.medium_tests <= self.high_tests <= self.max_tests:
+            raise ValueError("scoring.channel needs 1 <= min_tests <= medium_tests <= "
+                             "high_tests <= max_tests")
+        if not 1 <= self.fresh_days <= self.window_days:
+            raise ValueError("scoring.channel needs 1 <= fresh_days <= window_days")
+
+
+@dataclass
 class ScoringConfig:
     weights: dict[str, float] = field(default_factory=dict)
     references: dict[str, float] = field(default_factory=dict)
     min_coverage: float = 0.7
     min_channels: int = 3
+    channel: ChannelScoringConfig = field(default_factory=ChannelScoringConfig)
 
     def validate(self) -> None:
+        self.channel.validate()
         if not 0 < self.min_coverage <= 1 or self.min_channels < 1:
             raise ValueError("scoring.min_coverage must be in (0, 1] and min_channels >= 1")
         total = sum(self.weights.values())
@@ -132,6 +159,7 @@ def load_config(path: str | Path | None = None) -> Config:
             references=scoring.get("references", {}),
             min_coverage=float(scoring.get("min_coverage", 0.7)),
             min_channels=int(scoring.get("min_channels", 3)),
+            channel=ChannelScoringConfig(**(scoring.get("channel") or {})),
         ),
         log_level=logcfg.get("level", "INFO"),
         log_file=_resolve(logcfg.get("file", "data/iptv_intelligence.log")),

@@ -11,7 +11,7 @@ import logging
 import sqlite3
 import time
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Iterator, Optional
 
 from . import backup
 from .config import restrict_to_owner
@@ -578,6 +578,29 @@ class DB:
         except json.JSONDecodeError:
             d["result"] = {}
         return d
+
+    def channel_tests(self, sid: str, since: float) -> Iterator[tuple[float, int, dict[str, Any]]]:
+        """(time, channel id, measurement) for each test known to belong to a channel."""
+        links: dict[int, list[tuple[int, int]]] = {}
+        for run_id, position, cid in self._conn.execute(
+                "SELECT l.run_id,l.position,l.channel_id FROM run_channels l"
+                " JOIN runs r ON r.id=l.run_id WHERE r.source_id=? AND r.created_at>=?"
+                " AND l.channel_id IS NOT NULL", (sid, since)):
+            links.setdefault(run_id, []).append((position, cid))
+        for run_id, where in links.items():
+            run = self._opened(self._conn.execute(
+                "SELECT * FROM runs WHERE id=?", (run_id,)).fetchone())
+            probes = run["result"].get("probes") or [] if run else []
+            for i, cid in where:
+                if i < len(probes):
+                    yield run["created_at"], cid, probes[i]
+
+    def last_tested(self, sid: str) -> dict[int, float]:
+        """When each channel was last tested, whatever the outcome."""
+        return dict(self._conn.execute(
+            "SELECT l.channel_id, MAX(r.created_at) FROM runs r JOIN run_channels l"
+            " ON l.run_id=r.id WHERE r.source_id=? AND l.channel_id IS NOT NULL"
+            " GROUP BY l.channel_id", (sid,)).fetchall())
 
     def list_runs(self, sid: str, limit: int = 200, offset: int = 0) -> list[dict[str, Any]]:
         rows = self._conn.execute(

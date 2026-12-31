@@ -122,6 +122,9 @@ tbody tr:hover{background:#0f1726}
 .pickrow button{min-width:44px;min-height:44px;text-align:center}
 .star{background:none;border:0;color:var(--muted);font-size:20px;cursor:pointer}
 .star.on{color:var(--warn)}
+.conf-high{background:rgba(48,214,160,.15);color:var(--accent2)}
+.conf-medium{background:rgba(79,157,255,.15);color:var(--accent)}
+.conf-low{background:rgba(245,166,35,.15);color:var(--warn)}
 #chMore{margin:12px 14px}
 #channelsPanel,#historyPanel{scroll-margin-top:118px}
 

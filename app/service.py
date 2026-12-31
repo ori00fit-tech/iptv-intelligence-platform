@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 import uuid
 from typing import Any, Optional
 
@@ -16,6 +17,7 @@ from .net.safe_fetch import fetch_text
 from .redact import sanitize
 from .selection import GROUPS, Chosen, Selection, choose, in_group
 from .analysis.benchmark import benchmark_channels
+from .analysis.channels import Measured, score_channel
 from .analysis.scoring import score_source
 
 
@@ -146,16 +148,33 @@ async def run_benchmark(db: DB, cfg: Config, sid: str, sample_size: Optional[int
     return build_and_store_result(db, cfg, sid, probes, chosen)
 
 
-def list_channels(db: DB, sid: str, selection: Selection, limit: Optional[int],
-                  offset: int) -> dict[str, Any]:
+def channel_scores(db: DB, cfg: Config, sid: str) -> dict[int, dict[str, Any]]:
+    """The score of every channel tested so far, computed from the stored tests."""
+    now = time.time()
+    last = db.last_tested(sid)
+    tests: dict[int, list[tuple[float, Measured]]] = {cid: [] for cid in last}
+    since = now - cfg.scoring.channel.window_days * 86400
+    for at, cid, p in db.channel_tests(sid, since):
+        if cid in tests:                  # else stored since the line above
+            tests[cid].append((at, Measured.of(p)))
+    return {cid: score_channel(t, cfg.scoring, now, last[cid]) for cid, t in tests.items()}
+
+
+def list_channels(db: DB, cfg: Config, sid: str, selection: Selection, limit: Optional[int] = None,
+                  offset: int = 0, best_first: bool = False) -> dict[str, Any]:
     """The channels a selection means, and the choices this source offers."""
-    channels, favorites, tried = channels_for(db, sid, urls=False), db.favorite_ids(sid), db.tried_ids(sid)
-    picked = choose(channels, selection, favorites, tried).channels
+    channels, favorites = channels_for(db, sid, urls=False), db.favorite_ids(sid)
+    scores = channel_scores(db, cfg, sid)
+    untested = score_channel([], cfg.scoring, 0)
+    picked = choose(channels, selection, favorites, set(scores)).channels
+    if best_first:                        # unscored ones last, in playlist order
+        picked.sort(key=lambda c: 1 if (q := scores.get(c.id, untested)["score"]) is None else -q)
     page = picked[offset:] if limit is None else picked[offset:offset + limit]
     return {
         "total": len(picked),
         "channels": [{**{k: getattr(c, k) for k in _STORED if k != "url"},
-                      "favorite": c.id in favorites, "tried": c.id in tried} for c in page],
+                      "favorite": c.id in favorites, "tried": c.id in scores,
+                      "quality": scores.get(c.id, untested)} for c in page],
         "choices": {
             "all": len(channels),
             "favorites": sum(c.id in favorites for c in channels),

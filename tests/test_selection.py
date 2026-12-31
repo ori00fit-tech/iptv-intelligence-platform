@@ -151,7 +151,7 @@ def test_favorites_survive_a_playlist_update(db, sid):
     assert (kept.id, kept.name) == (c.id, c.name) and "b.test" in kept.url
     # Gone from the playlist: neither listed nor tested. Back again: still a favorite.
     import_playlist(db, "", TEXT.replace(f"{c.name}\n", "Else\n").replace("s3.ts", "x.ts"), update=sid)
-    assert list_channels(db, sid, Selection(favorites=True), None, 0)["total"] == 0
+    assert list_channels(db, CFG, sid, Selection(favorites=True))["total"] == 0
     import_playlist(db, "", TEXT, update=sid)
     assert names(db, sid, favorites=True) == [c.name]
 

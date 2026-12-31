@@ -7,7 +7,7 @@ is marked INCOMPLETE and receives NO score (never a fabricated one).
 from __future__ import annotations
 
 from statistics import mean
-from typing import Optional
+from typing import Any, Optional
 
 from ..config import ScoringConfig
 from ..models import ProbeResult, SourceResult, TestStatus
@@ -36,7 +36,19 @@ def _norm_low_good(value: Optional[float], good: float, bad: float) -> Optional[
     return _clamp((bad - value) / (bad - good))
 
 
-def channel_stability(p: ProbeResult) -> Optional[float]:
+def normalize(startup: Optional[float], bitrate: Optional[float], height: Optional[float],
+              ref: dict[str, float]) -> dict[str, Optional[float]]:
+    """0..1 against the configured reference points; None stays None."""
+    return {
+        "stream_startup": _norm_low_good(
+            startup, ref.get("startup_good_s", 1.5), ref.get("startup_bad_s", 8.0)),
+        "bitrate": _norm_high_good(bitrate, ref.get("bitrate_floor_kbps", 500),
+                                   ref.get("bitrate_good_kbps", 8000)),
+        "resolution": _norm_high_good(height, 240, ref.get("resolution_good_p", 1080)),
+    }
+
+
+def channel_stability(p: Any) -> Optional[float]:
     """Worst of three checks, each reaching 0 at: 10% of the time stalled,
     3 interruptions per repeat, 10 decode errors per repeat."""
     if None in (p.rebuffer_ratio, p.interruptions, p.playback_errors):
@@ -96,11 +108,7 @@ def score_source(
     # --- subscores ---
     raw = {
         "source_reliability": source.metrics["play_success_ratio"],
-        "stream_startup": _norm_low_good(
-            startup, ref.get("startup_good_s", 1.5), ref.get("startup_bad_s", 8.0)),
-        "bitrate": _norm_high_good(bitrate, ref.get("bitrate_floor_kbps", 500),
-                                   ref.get("bitrate_good_kbps", 8000)),
-        "resolution": _norm_high_good(resolution, 240, ref.get("resolution_good_p", 1080)),
+        **normalize(startup, bitrate, resolution, ref),
         "stability": stability,
         # breadth of categories + languages, normalized softly
         "coverage": (_clamp((len(source.categories) + len(source.languages)) / 12.0)

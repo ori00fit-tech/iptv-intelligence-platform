@@ -164,10 +164,22 @@ function openChannels(sid){
   $("#channelsPanel").classList.remove("hidden");
   listChannels().then(()=>$("#channelsPanel").scrollIntoView({behavior:"smooth"}));
 }
+function quality(q){
+  const head=q.score==null?`<span class="pill INCOMPLETE">No score</span> ${esc(q.why)}`
+    :`<span class="score">${esc(q.score)}</span> <span class="pill conf-${esc(q.confidence)}">${
+      esc(q.confidence)} confidence</span> ${esc(q.tests)} tests`;
+  const facts=[q.play_ratio!=null&&`played ${Math.round(q.play_ratio*100)}%`,
+    q.startup_s!=null&&`starts in ${q.startup_s} s`,q.height!=null&&`${q.height}p`,
+    q.bitrate_kbps!=null&&`${q.bitrate_kbps} kbps`,
+    q.stalled_ratio!=null&&`stalled ${(q.stalled_ratio*100).toFixed(1)}%`,
+    q.last_tested&&`last ${new Date(q.last_tested*1000).toLocaleDateString()}`].filter(Boolean);
+  return `<div class="sm">${head}</div><div class="muted sm">${esc(facts.join(" · "))}</div>`;
+}
 async function listChannels(more=false){
   const seq=++CH.seq,sid=CH.sid,offset=more?CH.shown:0;
   const d=await api(`/api/sources/${sid}/channels?`+
-    new URLSearchParams({...chSelection(),limit:PAGE,offset}));
+    new URLSearchParams({...chSelection(),limit:PAGE,offset,
+      sort:$("#chBest").checked?"score":"playlist"}));
   if(seq!==CH.seq)return;                 // a newer choice was made meanwhile
   const c=d.choices,what=$("#chWhat"),before=what.value||"all";
   what.innerHTML=[["all","All channels",c.all],["favorites","★ Favorites",c.favorites],
@@ -179,7 +191,8 @@ async function listChannels(more=false){
   const html=d.channels.map(ch=>`<div class="pickrow">
       <button class="star${ch.favorite?" on":""}" data-star="${esc(ch.id)}" aria-pressed="${ch.favorite}"
         aria-label="Favorite">${ch.favorite?"★":"☆"}</button>
-      <div><b>${fmt(ch.name)}</b><div class="muted sm">${fmt(ch.category)}${ch.tried?" · tested":""}</div></div>
+      <div><b>${fmt(ch.name)}</b><div class="muted sm">${fmt(ch.category)}</div>
+        ${ch.tried?quality(ch.quality):""}</div>
       <button class="linkbtn" data-one="${esc(ch.id)}">Test</button></div>`).join("");
   if(more)$("#chList").insertAdjacentHTML("beforeend",html);
   else $("#chList").innerHTML=html||`<p class="hint">No channel matches this choice.</p>`;
@@ -203,7 +216,7 @@ $("#chList").onclick=async e=>{
 };
 $("#chTest").onclick=()=>startJob(CH.sid,chSelection());
 $("#chMore").onclick=()=>listChannels(true);
-$("#chWhat").onchange=$("#chUntried").onchange=()=>listChannels();
+$("#chWhat").onchange=$("#chUntried").onchange=$("#chBest").onchange=()=>listChannels();
 $("#chSearch").oninput=()=>{clearTimeout(CH.t);CH.t=setTimeout(()=>listChannels(),250);};
 $("#sampleSize").addEventListener("input",chCount);
 $("#chClose").onclick=()=>{CH.sid=null;$("#channelsPanel").classList.add("hidden");};

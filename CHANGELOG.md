@@ -13,6 +13,10 @@ All notable changes to IPTV Intelligence.
 - Choose what to test (Dashboard → "Channels"): one channel, a category, a kind,
   favorites, a name search, or only channels not tested yet. Such results are
   marked in the history and never change the source's own score.
+- A score for each channel (Dashboard → "Channels"), from its tests of the last 30
+  days: stability 40%, startup 25%, resolution 20%, bitrate 15%, times the share of
+  attempts that played. It comes with a confidence level and needs at least two
+  tests. Weights and limits are under `scoring.channel` in `config.yaml`.
 - Favorite channels. They survive playlist updates and are part of backups.
 
 ### Fixed

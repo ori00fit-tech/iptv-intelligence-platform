@@ -64,6 +64,19 @@ scoring:
     bitrate_good_kbps: 8000      # >= this scores ~1.0
     bitrate_floor_kbps: 500      # <= this scores ~0.0
     resolution_good_p: 1080      # >= this scores ~1.0
+  # One channel's score: these weights, times the share of attempts that played.
+  channel:
+    weights:
+      stability: 0.40
+      stream_startup: 0.25
+      resolution: 0.20
+      bitrate: 0.15
+    window_days: 30              # older tests do not count
+    max_tests: 20                # only the newest ones count
+    min_tests: 2                 # fewer than this: no score
+    medium_tests: 3              # confidence, in tests at least one hour apart
+    high_tests: 6
+    fresh_days: 7                # "high" also needs a test this recent
 
 logging:
   level: "INFO"
