@@ -22,14 +22,25 @@ function toast(m){const t=$("#toast");t.textContent=m;t.classList.add("show");
 const plain = v => (v===null||v===undefined||v==="")?"—":v;
 const fmt = v => esc(plain(v));
 const metric = v => v==null ? `<span class="muted sm">UNKNOWN</span>` : esc(v);
+const SMOOTH=matchMedia("(prefers-reduced-motion: reduce)").matches?"auto":"smooth";
 
 /* ---------- tabs ---------- */
-$$(".tab").forEach(t=>t.onclick=()=>{
-  $$(".tab").forEach(x=>x.classList.remove("active"));
-  t.classList.add("active");
+const TABS=$$(".tab");
+function selectTab(t,focus){
+  TABS.forEach(x=>{const on=x===t;
+    x.classList.toggle("active",on);x.setAttribute("aria-selected",on);x.tabIndex=on?0:-1;});
   $$(".view").forEach(v=>v.classList.add("hidden"));
   $("#view-"+t.dataset.tab).classList.remove("hidden");
+  if(focus)t.focus();
   if(t.dataset.tab==="compare"){renderComparePicker();listVersions();loadBestSources();}
+}
+TABS.forEach(t=>t.onclick=()=>selectTab(t));
+// Arrow keys move between tabs, as the WAI-ARIA tabs pattern expects.
+$(".tabs").addEventListener("keydown",e=>{
+  const i=TABS.indexOf(document.activeElement);if(i<0)return;
+  const j=e.key==="ArrowRight"?i+1:e.key==="ArrowLeft"?i-1:e.key==="Home"?0:
+    e.key==="End"?TABS.length-1:-1;
+  if(j<0)return;e.preventDefault();selectTab(TABS[(j+TABS.length)%TABS.length],true);
 });
 
 /* ---------- dashboard ---------- */
@@ -159,7 +170,7 @@ async function showHistory(sid){
   $("#histTable").dataset.sid=sid;
   $$("#histTable [data-rid]").forEach(b=>b.onclick=()=>showRun(sid,b.dataset.rid));
   $("#historyPanel").classList.remove("hidden");
-  $("#historyPanel").scrollIntoView({behavior:"smooth"});
+  $("#historyPanel").scrollIntoView({behavior:SMOOTH});
 }
 const DAYPART={night:"Night 0–6",morning:"Morning 6–12",afternoon:"Afternoon 12–18",evening:"Evening 18–24"};
 function summaryHtml(s){
@@ -207,7 +218,7 @@ async function showRun(sid,rid){
       ${c.error?`<div class="reason">${esc(c.error)}</div>`:""}</div>`).join("")
       ||`<p class="hint">No channel details were stored.</p>`);
   $("#runDetail").classList.remove("hidden");
-  $("#runDetail").scrollIntoView({behavior:"smooth"});
+  $("#runDetail").scrollIntoView({behavior:SMOOTH});
 }
 $("#histClose").onclick=()=>$("#historyPanel").classList.add("hidden");
 
@@ -229,7 +240,7 @@ function openChannels(sid){
   $("#chTitle").textContent="Channels — "+(src?src.label:sid);
   $("#chWhat").innerHTML="";$("#chSearch").value="";$("#chUntried").checked=false;
   $("#channelsPanel").classList.remove("hidden");
-  listChannels().then(()=>$("#channelsPanel").scrollIntoView({behavior:"smooth"}));
+  listChannels().then(()=>$("#channelsPanel").scrollIntoView({behavior:SMOOTH}));
 }
 function quality(q){
   const head=q.score==null?`<span class="pill INCOMPLETE">No score</span> ${esc(q.why)}`

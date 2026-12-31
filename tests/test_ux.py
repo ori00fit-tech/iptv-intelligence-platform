@@ -95,6 +95,9 @@ def test_phone(live, serve, hls):
     assert "Monitoring" in res["monitor"]       # health status is on the dashboard
     assert "Best source for each channel" in res["best"]
     assert "availability" in res["summary"]     # history digest is shown
+    a = res["a11y"]                              # tabs follow the ARIA pattern
+    assert a["focused"] == "tab-import" and a["selected"] == "true" and a["shown"]
+    assert a["ring"] not in (None, "none")       # keyboard focus is visible
     assert "no longer exists" in res["details"] and "240p" in res["details"]
     assert "Is it still running" in res["offline"]
     assert res["version"] == "v" + __version__ and res["errors"] == []

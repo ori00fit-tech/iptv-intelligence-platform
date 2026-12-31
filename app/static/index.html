@@ -17,11 +17,15 @@
   </div>
 </header>
 
-<nav class="tabs">
-  <button class="tab active" data-tab="dashboard">Dashboard</button>
-  <button class="tab" data-tab="import">Import</button>
-  <button class="tab" data-tab="compare">Compare</button>
-  <button class="tab" data-tab="devices">Settings</button>
+<nav class="tabs" role="tablist" aria-label="Sections">
+  <button class="tab active" data-tab="dashboard" id="tab-dashboard" role="tab"
+    aria-selected="true" aria-controls="view-dashboard">Dashboard</button>
+  <button class="tab" data-tab="import" id="tab-import" role="tab"
+    aria-selected="false" aria-controls="view-import" tabindex="-1">Import</button>
+  <button class="tab" data-tab="compare" id="tab-compare" role="tab"
+    aria-selected="false" aria-controls="view-compare" tabindex="-1">Compare</button>
+  <button class="tab" data-tab="devices" id="tab-devices" role="tab"
+    aria-selected="false" aria-controls="view-devices" tabindex="-1">Settings</button>
 </nav>
 
 <!-- Live benchmark panel (hidden until a job runs) -->
@@ -47,7 +51,7 @@
 
 <main>
   <!-- DASHBOARD -->
-  <section class="view" id="view-dashboard">
+  <section class="view" id="view-dashboard" role="tabpanel" aria-labelledby="tab-dashboard" tabindex="0">
     <div id="problems"></div>
     <div id="alerts"></div>
     <div id="monitorStatus" class="monitor"></div>
@@ -108,7 +112,7 @@
   </section>
 
   <!-- IMPORT -->
-  <section class="view hidden" id="view-import">
+  <section class="view hidden" id="view-import" role="tabpanel" aria-labelledby="tab-import" tabindex="0">
     <div class="panel">
       <div class="panel-head"><h2>Import from URL (authorized)</h2></div>
       <form id="urlForm" class="form">
@@ -161,7 +165,7 @@
   </section>
 
   <!-- COMPARE -->
-  <section class="view hidden" id="view-compare">
+  <section class="view hidden" id="view-compare" role="tabpanel" aria-labelledby="tab-compare" tabindex="0">
     <div class="panel" id="versionsPanel">
       <div class="panel-head"><h2>Best version of each channel</h2></div>
       <div class="pick">
@@ -204,7 +208,7 @@
   </section>
 
   <!-- DEVICES -->
-  <section class="view hidden" id="view-devices">
+  <section class="view hidden" id="view-devices" role="tabpanel" aria-labelledby="tab-devices" tabindex="0">
     <div class="panel">
       <div class="panel-head"><h2>Backup</h2></div>
       <form id="backupForm" class="form">

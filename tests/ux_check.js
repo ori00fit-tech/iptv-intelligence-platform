@@ -36,6 +36,17 @@ const {chromium, devices} = require('playwright');
     out.best = await p.locator('#bestPanel').innerText();
     out.cutCompare = await cut();
     await p.click('[data-tab=dashboard]');
+    // Accessibility: tab roles, arrow-key navigation, and a visible focus ring.
+    await p.focus('#tab-dashboard');
+    await p.keyboard.press('ArrowRight');
+    out.a11y = await p.evaluate(() => {
+      const active = document.activeElement;
+      const ring = active && getComputedStyle(active).outlineStyle;
+      return {focused: active && active.id, selected: active && active.getAttribute('aria-selected'),
+              shown: !document.querySelector('#view-import').classList.contains('hidden'),
+              ring};
+    });
+    await p.click('[data-tab=dashboard]');
     await p.click('#ranking [data-hist]');
     await p.waitForSelector('#srcSummary .summarybox');
     out.summary = await p.locator('#srcSummary').innerText();
