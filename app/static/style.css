@@ -177,3 +177,12 @@ tbody tr:hover{background:#0f1726}
 .note{white-space:normal;min-width:180px}
 .linkbtn{text-align:left}
 .warn{color:var(--warn)}
+
+/* Health: alerts + monitor status */
+.alerts{border-color:var(--warn)}
+.alert-src{margin:8px 0}
+.alert-src b{display:block;margin-bottom:2px}
+.al{font-size:13px;padding:2px 0 2px 10px;border-left:2px solid var(--line)}
+.al.warn{color:var(--warn);border-left-color:var(--warn)}
+.al.info{color:var(--muted)}
+.monitor{margin:6px 0 2px}

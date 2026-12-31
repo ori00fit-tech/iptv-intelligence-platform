@@ -82,10 +82,40 @@ function renderTable(){
   $$("[data-chan]",tb).forEach(b=>b.onclick=()=>openChannels(b.dataset.chan));
   $$("[data-hist]",tb).forEach(b=>b.onclick=()=>showHistory(b.dataset.hist));
 }
+/* ---------- health: alerts + monitor status ---------- */
+function alertText(a){
+  if(a.kind==="quality_drop")return `Quality dropped — now ${fmt(a.recent)}, was ${fmt(a.before)}`;
+  if(a.kind==="availability_drop")return `Availability dropped — now ${fmt(a.recent)}, was ${fmt(a.before)}`;
+  if(a.kind==="no_result")return `Latest run produced no score (${fmt(a.status)})`;
+  return esc(a.kind);
+}
+const alertSev=k=>k==="no_result"?"info":"warn";
+function renderAlerts(d){
+  const items=d.sources||[];
+  $("#alerts").innerHTML=items.length?`<div class="panel alerts"><div class="panel-head">`+
+    `<h2>Alerts</h2><span class="pill INCOMPLETE">${esc(d.count)}</span></div>`+
+    items.map(s=>`<div class="alert-src"><b>${esc(s.label)}</b>`+
+      s.alerts.map(a=>`<div class="al ${esc(alertSev(a.kind))}">${alertText(a)}</div>`).join("")+
+      `</div>`).join("")+`</div>`:"";
+}
+function renderMonitor(m){
+  const el=$("#monitorStatus");
+  if(!m||m.enabled===undefined){el.innerHTML="";return;}
+  if(!m.enabled){el.innerHTML=`<span class="muted sm">Monitoring off</span>`;return;}
+  const due=(m.due||[]).length;
+  el.innerHTML=`<span class="pill running">Monitoring on</span> `+
+    `<span class="muted sm">every ${fmt(m.interval_minutes)} min · ${esc(due)} due`+
+    (m.active_job?` · a run is in progress`:"")+`</span>`;
+}
+async function loadHealth(){
+  try{renderAlerts(await api("/api/alerts"));}catch{$("#alerts").innerHTML="";}
+  try{renderMonitor(await api("/api/monitor"));}catch{$("#monitorStatus").innerHTML="";}
+}
 async function load(){
   const d=await api("/api/dashboard");STATE=d;renderSummary(d.summary);renderTable();fillSourceChoices();
   $("#version").textContent="v"+d.version;
   $("#problems").innerHTML=d.problems.map(p=>`<div class="panel problem">${esc(p)}</div>`).join("");
+  loadHealth();
   if(d.active_job&&!activeJob){
     const s=d.sources.find(x=>x.source_id===d.active_job.source_id);
     openLive(d.active_job.job_id,(s?s.label:"")+(d.active_job.about?" · "+d.active_job.about:""));
