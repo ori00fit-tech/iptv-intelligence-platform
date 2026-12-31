@@ -202,6 +202,35 @@ def compare_sources_across(db: DB, cfg: Config) -> dict[str, Any]:
     return compare_sources(data)
 
 
+def history_summary(db: DB, cfg: Config, sid: str) -> dict[str, Any]:
+    """A read-only digest of one source's run history: how reliably it produced
+    a score, its best/worst/latest score, and whether quality is trending."""
+    now = time.time()
+    runs = db.list_runs(sid, limit=1000)
+    full = [r for r in runs if not r.get("about") and r.get("trust") == "TRUSTED"]
+    scored = [r for r in full if r.get("score") is not None]
+    scores = [float(r["score"]) for r in scored]
+    series = [(r["created_at"], float(r["score"])) for r in scored]
+    times = [r["created_at"] for r in full]
+    drift = change(series, now, 5.0)
+    return {
+        "source_id": sid,
+        "runs": len(full),
+        "scored_runs": len(scored),
+        "availability": round(len(scored) / len(full), 3) if full else None,
+        "span_days": round((max(times) - min(times)) / 86400, 1) if len(times) >= 2 else 0.0,
+        "last_run_at": max(times) if times else None,
+        "last_status": full[0].get("status") if full else None,
+        "score": {
+            "latest": scores[0] if scores else None,     # list_runs is newest-first
+            "best": max(scores) if scores else None,
+            "worst": min(scores) if scores else None,
+            "average": round(mean(scores), 1) if scores else None,
+        },
+        "trend": drift,                                   # None if too little history
+    }
+
+
 def quality_alerts(db: DB, cfg: Config) -> dict[str, Any]:
     """Sources whose quality or availability has dropped, from run history."""
     now = time.time()

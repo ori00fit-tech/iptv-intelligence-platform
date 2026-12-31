@@ -27,7 +27,7 @@ from .redact import install_log_redaction, sanitize
 from .security import SecurityMiddleware, session_token
 from .selection import Selection
 from .service import (NeedsConfirmation, best_channels, best_playlist, compare_sources_across,
-                      dashboard_data, import_playlist, import_source,
+                      dashboard_data, history_summary, import_playlist, import_source,
                       list_channels, list_versions, quality_alerts, run_benchmark, trend)
 
 _STATIC = Path(__file__).resolve().parent / "static"
@@ -351,6 +351,14 @@ async def api_history(sid: str, limit: int = Query(200, ge=1, le=1000),
     if not db.get_source(sid):
         raise HTTPException(404, "source not found")
     return {"runs": db.list_runs(sid, limit, offset), "total": db.count_runs(sid)}
+
+
+@app.get("/api/sources/{sid}/summary")
+async def api_summary(sid: str) -> dict:
+    """A digest of this source's run history: availability, scores, trend."""
+    if not db.get_source(sid):
+        raise HTTPException(404, "source not found")
+    return sanitize(await asyncio.to_thread(history_summary, db, cfg, sid))
 
 
 _CHANNEL_FIELDS = ("name", "status", "time_to_first_frame_s", "avg_bitrate_kbps", "height",

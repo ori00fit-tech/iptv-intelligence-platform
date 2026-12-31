@@ -75,9 +75,13 @@ async def monitor_loop(db: DB, cfg: Config, jobs: JobManager,
 
 def status(db: DB, cfg: Config, jobs: JobManager) -> dict[str, Any]:
     """What the monitor would do right now (read-only)."""
-    m = cfg.monitor
+    m, b = cfg.monitor, cfg.benchmark
     active = jobs.active()
     return {"enabled": m.enabled, "interval_minutes": m.interval_minutes,
             "stale_hours": m.stale_hours, "max_sources_per_pass": m.max_sources_per_pass,
             "due": [] if active else due_sources(db, cfg, time.time()),
-            "active_job": active.id if active else None}
+            "active_job": active.id if active else None,
+            # the bounds that cap how much load monitoring (and any run) may create
+            "limits": {"max_concurrency": b.max_concurrency, "repeats": b.repeats,
+                       "timeout_seconds": b.timeout_seconds,
+                       "sample_seconds": b.sample_seconds}}
