@@ -71,6 +71,18 @@ CREATE TABLE IF NOT EXISTS favorite_channels (
     added_at REAL NOT NULL,
     FOREIGN KEY(channel_id) REFERENCES channels(id) ON DELETE CASCADE
 );
+-- The user's answer whether two names mean the same channel, a < b.
+CREATE TABLE IF NOT EXISTS name_decisions (
+    a TEXT NOT NULL,
+    b TEXT NOT NULL,
+    same INTEGER NOT NULL,
+    PRIMARY KEY(a, b)
+);
+-- Channels the user took out of the group their name puts them in.
+CREATE TABLE IF NOT EXISTS separate_channels (
+    channel_id INTEGER PRIMARY KEY,
+    FOREIGN KEY(channel_id) REFERENCES channels(id) ON DELETE CASCADE
+);
 -- Results of chosen channels only. They never decide a source's score.
 CREATE TABLE IF NOT EXISTS partial_runs (
     run_id INTEGER PRIMARY KEY,
@@ -106,6 +118,8 @@ _CONTENT = {
     "removed_channels": ("channel_id", "removed_at"),
     "run_channels": ("run_id", "position", "channel_id"),
     "favorite_channels": ("channel_id", "added_at"),
+    "name_decisions": ("a", "b", "same"),
+    "separate_channels": ("channel_id",),
     "partial_runs": ("run_id", "about"),
     "run_groups": ("run_id", "kind"),
 }
@@ -464,6 +478,15 @@ class DB:
                 del c["removed"]
         return out
 
+    def channel_names(self, sid: str) -> list[tuple[int, str, str]]:
+        """(id, name, group title) of the current channels, as plain tuples:
+        this is read for all sources at once."""
+        return [(cid, self.cipher.open(name, f"channels.name|{sid}") or "",
+                 self.cipher.open(title, f"channels.group_title|{sid}") or "")
+                for cid, name, title in self._conn.execute(
+                    "SELECT id,name,group_title FROM channels WHERE source_id=?"
+                    " AND id NOT IN (SELECT channel_id FROM removed_channels) ORDER BY id", (sid,))]
+
     def update_channels(self, sid: str, old: list[dict[str, Any]], new: list[dict[str, Any]],
                         ids: list[Optional[int]], meta: dict[str, Any]) -> dict[str, int]:
         """Replace a source's playlist. `ids` says which old channel each new one
@@ -518,6 +541,30 @@ class DB:
             self._conn.execute("DELETE FROM favorite_channels WHERE channel_id=?", (channel_id,))
         self._conn.commit()
         return True
+
+    def decide_names(self, a: str, b: str, same: Optional[bool]) -> None:
+        """Store an answer for a pair of names, or forget it with None."""
+        self._conn.execute("DELETE FROM name_decisions WHERE a=? AND b=?", (a, b))
+        if same is not None:
+            self._conn.execute("INSERT INTO name_decisions VALUES(?,?,?)", (a, b, int(same)))
+        self._conn.commit()
+
+    def name_decisions(self) -> dict[tuple[str, str], bool]:
+        return {(a, b): bool(same) for a, b, same in
+                self._conn.execute("SELECT a,b,same FROM name_decisions ORDER BY a,b")}
+
+    def set_separate(self, sid: str, channel_id: int, on: bool) -> bool:
+        """False if the source has no such channel."""
+        if not self._conn.execute("SELECT 1 FROM channels WHERE id=? AND source_id=?",
+                                  (channel_id, sid)).fetchone():
+            return False
+        self._conn.execute("INSERT OR IGNORE INTO separate_channels VALUES(?)" if on else
+                           "DELETE FROM separate_channels WHERE channel_id=?", (channel_id,))
+        self._conn.commit()
+        return True
+
+    def separate_ids(self) -> set[int]:
+        return {r[0] for r in self._conn.execute("SELECT channel_id FROM separate_channels")}
 
     def favorite_ids(self, sid: str) -> set[int]:
         return {r[0] for r in self._conn.execute(

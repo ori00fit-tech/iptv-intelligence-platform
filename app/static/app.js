@@ -29,7 +29,7 @@ $$(".tab").forEach(t=>t.onclick=()=>{
   t.classList.add("active");
   $$(".view").forEach(v=>v.classList.add("hidden"));
   $("#view-"+t.dataset.tab).classList.remove("hidden");
-  if(t.dataset.tab==="compare") renderComparePicker();
+  if(t.dataset.tab==="compare"){renderComparePicker();listVersions();}
 });
 
 /* ---------- dashboard ---------- */
@@ -221,6 +221,57 @@ $("#chSearch").oninput=()=>{clearTimeout(CH.t);CH.t=setTimeout(()=>listChannels(
 $("#sampleSize").addEventListener("input",chCount);
 $("#chClose").onclick=()=>{CH.sid=null;$("#channelsPanel").classList.add("hidden");};
 
+/* ---------- versions of one channel, over all sources ---------- */
+let QUEUE=[];                             // tests to start one after the other
+let VER={seq:0,shown:0,groups:[]};
+async function listVersions(more=false){
+  const seq=++VER.seq,offset=more?VER.shown:0;
+  const d=await api("/api/versions?"+new URLSearchParams(
+    {search:$("#verSearch").value.trim(),show:$("#verShow").value,offset}));
+  if(seq!==VER.seq)return;
+  VER.groups=more?VER.groups.concat(d.groups):d.groups;VER.shown=VER.groups.length;
+  const place=v=>`<span class="muted sm">${esc(v.source)}</span>`;
+  $("#verList").innerHTML=VER.groups.map((g,i)=>`<div class="ver">
+    <div class="ver-head"><h3>${esc(g.name)}</h3>
+      <button class="btn sm ghost" data-testall="${i}">Test all ${esc(g.versions.length)}</button></div>
+    ${g.versions.map((v,j)=>`<div class="pickrow"><div>
+        ${j===0&&g.verdict?`<span class="pill conf-high">BEST</span> `:""}<b>${esc(v.name)}</b> ${place(v)}
+        ${j===0&&g.verdict?`<div class="sm">${esc(g.verdict)}</div>`:""}${quality(v.quality)}</div>
+      ${g.versions.length>1?`<button class="linkbtn" data-apart="${i}:${j}">Not this channel</button>`:""}</div>`).join("")}
+    ${g.similar.map((s,j)=>`<div class="ask"><div>Is this the same channel?
+        ${s.names.map(n=>`<div><b>${esc(n.name)}</b> ${place(n)}</div>`).join("")}
+        ${s.count>s.names.length?`<div class="muted sm">and ${esc(s.count-s.names.length)} more</div>`:""}</div>
+      <button class="btn sm" data-answer="${i}:similar:${j}:1">Same</button>
+      <button class="btn sm ghost" data-answer="${i}:similar:${j}:0">Different</button></div>`).join("")}
+    ${g.taken_out.map((v,j)=>`<div class="ask"><div class="muted sm">Taken out: ${esc(v.name)} · ${esc(v.source)}</div>
+      <button class="linkbtn" data-back="${i}:${j}">Put back</button></div>`).join("")}
+    ${g.answers.map((a,j)=>`<div class="ask"><div class="muted sm">You said: ${a.pair.map(p=>
+        `“${esc(p.replace(/^(.*?)\|(.*)$/,(_,c,n)=>c?`${n} (${c.toUpperCase()})`:n))}”`).join(a.same?" = ":" ≠ ")}</div>
+      <button class="linkbtn" data-answer="${i}:answers:${j}:">Undo</button></div>`).join("")}
+  </div>`).join("")||`<p class="hint">Nothing to compare here. This needs a channel that is in
+    several sources, or several times in one.</p>`;
+  $("#verMore").classList.toggle("hidden",VER.shown>=d.total);
+}
+$("#verList").onclick=async e=>{
+  const b=e.target.closest("button");if(!b)return;
+  const put=(path,body)=>api(path,{method:"PUT",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify(body)});
+  const apart=(v,on)=>put(`/api/sources/${v.source_id}/channels/${v.id}/separate`,{on});
+  if(b.dataset.testall!==undefined){
+    if(activeJob)return toast("A benchmark is already running.");
+    QUEUE=VER.groups[b.dataset.testall].versions.map(v=>({sid:v.source_id,select:{channel_id:v.id}}));
+    const first=QUEUE.shift();return startJob(first.sid,first.select);
+  }
+  if(b.dataset.apart){const [i,j]=b.dataset.apart.split(":");await apart(VER.groups[i].versions[j],true);}
+  if(b.dataset.back){const [i,j]=b.dataset.back.split(":");await apart(VER.groups[i].taken_out[j],false);}
+  if(b.dataset.answer){const [i,list,j,same]=b.dataset.answer.split(":");
+    await put("/api/versions/answer",{pair:VER.groups[i][list][j].pair,same:same===""?null:same==="1"});}
+  await listVersions();
+};
+$("#verMore").onclick=()=>listVersions(true);
+$("#verShow").onchange=()=>listVersions();
+$("#verSearch").oninput=()=>{clearTimeout(VER.t);VER.t=setTimeout(()=>listVersions(),250);};
+
 /* ---------- live benchmark job (SSE) ---------- */
 function startJob(sid,select=null){
   if(activeJob){toast("A benchmark is already running.");return;}
@@ -230,9 +281,10 @@ function startJob(sid,select=null){
       headers:{"Content-Type":"application/json"},
       body:JSON.stringify({sample_size:sample,select})})
     .then(job=>openLive(job.job_id,(src?src.label:sid)+(job.about?" · "+job.about:"")))
-    .catch(e=>toast("Could not start. "+why(e)));
+    .catch(e=>{QUEUE=[];load();toast("Could not start. "+why(e));});
 }
 function openLive(jid,label){
+  if(activeJob===jid)return;              // already followed since a refresh
   activeJob=jid;
   const p=$("#livePanel");clearTimeout(p._t);p.classList.remove("hidden");
   $("#liveLabel").textContent="Benchmark · "+label;
@@ -281,14 +333,18 @@ function handleEvent(ev){
   else if(ev.type==="__end__"){closeLive();}
 }
 function closeLive(){
-  if(es){es.close();es=null;}activeJob=null;load();if(CH.sid)listChannels();
+  if(es){es.close();es=null;}activeJob=null;
+  const next=QUEUE.shift();
+  if(next)return startJob(next.sid,next.select);   // refresh later: it would disturb this test
+  load();if(CH.sid)listChannels();
+  if(!$("#view-compare").classList.contains("hidden"))listVersions();
   $("#livePanel")._t=setTimeout(()=>$("#livePanel").classList.add("hidden"),2500);
 }
 const ctrl=(a)=>{if(!activeJob)return;
   api(`/api/jobs/${activeJob}/${a}`,{method:"POST"}).catch(e=>toast(why(e)));};
 $("#pauseBtn").onclick=()=>ctrl("pause");
 $("#resumeBtn").onclick=()=>ctrl("resume");
-$("#cancelBtn").onclick=()=>ctrl("cancel");
+$("#cancelBtn").onclick=()=>{QUEUE=[];ctrl("cancel");};
 
 /* ---------- import forms ---------- */
 // "New source", or an existing one that gets a newer playlist and keeps its history.

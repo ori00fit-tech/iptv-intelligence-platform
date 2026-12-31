@@ -17,6 +17,10 @@ All notable changes to IPTV Intelligence.
   days: stability 40%, startup 25%, resolution 20%, bitrate 15%, times the share of
   attempts that played. It comes with a confidence level and needs at least two
   tests. Weights and limits are under `scoring.channel` in `config.yaml`.
+- The versions of one channel (HD, 4K, backup, other sources) side by side, with
+  the best one and the reason (Compare → "Best version of each channel"). Names
+  that only might mean the same channel are asked about, never merged; every
+  answer can be undone.
 - Favorite channels. They survive playlist updates and are part of backups.
 
 ### Fixed

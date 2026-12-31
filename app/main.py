@@ -17,7 +17,7 @@ from . import __version__, backup, export
 from .auth import COOKIE_NAME, AuthManager, LockedOut
 from .config import load_config, setup_logging
 from .analysis.probe import FFMPEG_MISSING, ffmpeg_missing
-from .crypto import Cipher, VaultError, create_key, load_key
+from .crypto import Cipher, VaultError, create_key, is_sensitive, load_key
 from .database import DB, restorable_content
 from .jobs import JobManager, TooManyJobs
 from .net.policy import FetchError, SSRFError
@@ -26,7 +26,7 @@ from .redact import install_log_redaction, sanitize
 from .security import SecurityMiddleware, session_token
 from .selection import Selection
 from .service import (NeedsConfirmation, dashboard_data, fetch_playlist, import_playlist,
-                      list_channels, run_benchmark)
+                      list_channels, list_versions, run_benchmark)
 
 _STATIC = Path(__file__).resolve().parent / "static"
 
@@ -363,6 +363,33 @@ async def api_channels(sid: str, query: Annotated[ChannelQuery, Query()]) -> dic
     # In a thread: a long playlist must not hold up a measurement that is running.
     return sanitize(await asyncio.to_thread(list_channels, db, cfg, sid, selection,
                                             query.limit, query.offset, query.sort == "score"))
+
+
+@app.get("/api/versions")
+async def api_versions(search: str = Query("", max_length=100),
+                       show: Literal["all", "favorites", "similar"] = "all",
+                       limit: int = Query(25, ge=1, le=100), offset: int = Query(0, ge=0)) -> dict:
+    return sanitize(await asyncio.to_thread(list_versions, db, cfg, search, show, limit, offset))
+
+
+@app.put("/api/versions/answer")
+async def api_answer(pair: Annotated[list[Annotated[str, Field(max_length=500)]],
+                                     Body(min_length=2, max_length=2)],
+                     same: Optional[bool] = Body(...)) -> dict:
+    """Whether two names mean the same channel; null forgets the answer."""
+    a, b = sorted(pair)
+    if a == b or "|" not in a or "|" not in b or is_sensitive(a) or is_sensitive(b):
+        raise HTTPException(400, "Two different names are needed.")
+    db.decide_names(a, b, same)
+    return {"pair": [a, b], "same": same}
+
+
+@app.put("/api/sources/{sid}/channels/{channel_id}/separate")
+async def api_separate(sid: str, channel_id: int, on: bool = Body(..., embed=True)) -> dict:
+    """Take one channel out of the group its name puts it in, or put it back."""
+    if not db.get_source(sid) or not db.set_separate(sid, channel_id, on):
+        raise HTTPException(404, "channel not found")
+    return {"channel_id": channel_id, "separate": on}
 
 
 @app.put("/api/sources/{sid}/channels/{channel_id}/favorite")

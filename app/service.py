@@ -5,6 +5,7 @@ import asyncio
 import json
 import time
 import uuid
+from collections import defaultdict
 from typing import Any, Optional
 
 from .categorize import classify_all, tally
@@ -12,6 +13,7 @@ from .config import Config
 from .database import DB
 from .matching import match
 from .models import Channel, ProbeResult, SourceResult, TestStatus
+from .names import parse
 from .parsers.m3u import parse_m3u_text, deduplicate
 from .net.safe_fetch import fetch_text
 from .redact import sanitize
@@ -19,6 +21,7 @@ from .selection import GROUPS, Chosen, Selection, choose, in_group
 from .analysis.benchmark import benchmark_channels
 from .analysis.channels import Measured, score_channel
 from .analysis.scoring import score_source
+from .versions import group, order, pair, verdict
 
 
 class NeedsConfirmation(Exception):
@@ -182,6 +185,66 @@ def list_channels(db: DB, cfg: Config, sid: str, selection: Selection, limit: Op
             "categories": tally(channels, "category"),
         },
     }
+
+
+def list_versions(db: DB, cfg: Config, search: str = "", show: str = "all",
+                  limit: int = 25, offset: int = 0) -> dict[str, Any]:
+    """Channels that exist in several versions, over all sources, best first.
+    `show`: all, favorites, or similar (names the user has not judged yet)."""
+    items, taken_out = [], defaultdict(list)
+    apart, decisions, favorites = db.separate_ids(), db.name_decisions(), set()
+    labels = {}
+    for s in db.list_sources():
+        labels[s["id"]] = s["label"]
+        favorites |= db.favorite_ids(s["id"])
+        for cid, name, title in db.channel_names(s["id"]):
+            named = parse(name, title)
+            if named.identity is None:
+                continue
+            member = (s["id"], cid, name, named.marks)
+            if cid in apart:
+                taken_out[named.identity].append(member)
+            else:
+                items.append((member, named.identity, named.loose))
+    words = search.casefold().split()
+    found = []
+    for g in group(items, decisions):
+        if len(g.members) + sum(len(taken_out[i]) for i in g.identities) < 2 and not g.similar:
+            continue
+        if show == "similar" and not g.similar:
+            continue
+        if show == "favorites" and not any(m[1] in favorites for m in g.members):
+            continue
+        if words and not any(all(w in m[2].casefold() for w in words) for m in g.members):
+            continue
+        found.append(g)
+    # Those that can be compared between sources first, then by name.
+    found.sort(key=lambda g: (-len({m[0] for m in g.members}), g.identities[0].words))
+    page = found[offset:offset + limit]
+    scores = {sid: channel_scores(db, cfg, sid)
+              for sid in {m[0] for g in page for m in g.members}}
+    untested = score_channel([], cfg.scoring, 0)
+
+    def brief(member) -> dict[str, Any]:
+        sid, cid, name, marks = member
+        return {"source_id": sid, "source": labels[sid], "id": cid, "name": name,
+                "marks": list(marks)}
+    out = []
+    for g in page:
+        versions = order([{**brief(m), "favorite": m[1] in favorites,
+                           "quality": scores[m[0]].get(m[1], untested)} for m in g.members])
+        texts = {str(i) for i in g.identities}
+        out.append({
+            "name": min((m[2] for m in g.members), key=len),
+            "versions": versions, "verdict": verdict(versions, cfg.scoring.channel.weights),
+            "similar": [{"pair": pair(g.identities[0], o.identities[0]),
+                         "names": [brief(m) for m in o.members[:3]], "count": len(o.members)}
+                        for o in g.similar],
+            "taken_out": [brief(m) for i in g.identities for m in taken_out[i]],
+            "answers": [{"pair": p, "same": same} for p, same in decisions.items()
+                        if (texts >= set(p) if same else texts & set(p))],
+        })
+    return {"total": len(found), "groups": out}
 
 
 def dashboard_data(db: DB) -> dict[str, Any]:

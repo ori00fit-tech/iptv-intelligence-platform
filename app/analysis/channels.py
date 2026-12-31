@@ -33,14 +33,14 @@ class Measured(NamedTuple):
                    *(p.get(k) for k in cls._fields[1:]))
 
 
-def _quality(p: Measured, cfg: ScoringConfig) -> Optional[float]:
-    """0..1, or None unless all four measurements exist."""
+def _parts(p: Measured, cfg: ScoringConfig) -> Optional[dict[str, float]]:
+    """Each measurement as 0..1, or None unless all four measurements exist."""
     parts = {**normalize(p.time_to_first_frame_s, p.avg_bitrate_kbps, p.height, cfg.references),
              "stability": channel_stability(p)}
     weights = cfg.channel.weights
     if any(parts[k] is None for k in weights):
         return None
-    return sum(parts[k] * w for k, w in weights.items())
+    return {k: parts[k] for k in weights}
 
 
 def _separate(times: list[float]) -> int:
@@ -61,11 +61,11 @@ def score_channel(tests: list[tuple[float, Measured]], cfg: ScoringConfig, now: 
     probes = [p for _, p in recent]
     played = [p.played for p in probes]
     out: dict[str, Any] = {"score": None, "confidence": None, "tests": len(recent),
-                           "last_tested": last_tested, "why": None}
+                           "last_tested": last_tested, "why": None, "parts": None}
 
     def typical(name: str, digits: int) -> Optional[float]:
         values = [v for p in probes if (v := getattr(p, name)) is not None]
-        return round(median(values), digits) if values else None
+        return round(median(values), digits or None) if values else None
 
     out.update(play_ratio=round(mean(played), 3) if played else None,
                startup_s=typical("time_to_first_frame_s", 2),
@@ -77,14 +77,16 @@ def score_channel(tests: list[tuple[float, Measured]], cfg: ScoringConfig, now: 
     if len(recent) < c.min_tests:
         out["why"] = f"{len(recent)} of at least {c.min_tests} tests"
         return out
-    quality = [q for p in probes if (q := _quality(p, cfg)) is not None]
+    quality = [q for p in probes if (q := _parts(p, cfg)) is not None]
     if not any(played):
         score = 0.0                       # known for certain, without any quality
     elif len(quality) < min(c.min_tests, sum(x > 0 for x in played)):
         out["why"] = "Played, but not everything could be measured"
         return out
     else:
-        score = mean(quality) * mean(played)
+        parts = {k: mean(q[k] for q in quality) for k in c.weights}
+        out["parts"] = {k: round(v, 3) for k, v in parts.items()}
+        score = sum(parts[k] * w for k, w in c.weights.items()) * mean(played)
     out["score"] = round(score * 100, 1)
     separate = _separate([t for t, _ in recent])
     fresh = now - recent[0][0] <= c.fresh_days * DAY
