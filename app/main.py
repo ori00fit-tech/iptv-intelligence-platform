@@ -25,7 +25,7 @@ from .parsers.inventory import parse_inventory
 from .redact import install_log_redaction, sanitize
 from .security import SecurityMiddleware, session_token
 from .selection import Selection
-from .service import (NeedsConfirmation, best_channels, best_playlist, dashboard_data, fetch_playlist, import_playlist,
+from .service import (NeedsConfirmation, best_channels, best_playlist, dashboard_data, import_playlist, import_source,
                       list_channels, list_versions, run_benchmark, trend)
 
 _STATIC = Path(__file__).resolve().parent / "static"
@@ -208,9 +208,8 @@ async def api_import_url(label: str = Form("", max_length=120),
                          confirm: bool = Form(False)) -> JSONResponse:
     _update_args(source_id, confirm)              # refuse before contacting anyone
     try:
-        text = await fetch_playlist(cfg, url.strip())
-        result = import_playlist(db, label.strip() or "Untitled", text, kind="m3u_url",
-                                 **_update_args(source_id, confirm))
+        result = await import_source(db, cfg, label.strip() or "Untitled", "m3u_url",
+                                     url.strip(), **_update_args(source_id, confirm))
     except SSRFError as e:
         raise HTTPException(400, f"Blocked destination: {e}")
     except FetchError as e:

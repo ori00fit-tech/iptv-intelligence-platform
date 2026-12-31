@@ -11,6 +11,7 @@ from statistics import mean
 from typing import Any, Optional
 
 from . import export
+from . import sources
 from .categorize import classify_all, tally
 from .config import Config
 from .database import DB
@@ -71,6 +72,14 @@ def _store_import(db: DB, label: str, kind: str, channels, *,
 def import_playlist(db: DB, label: str, m3u_text: str, *, kind: str = "m3u",
                     **update) -> dict[str, Any]:
     return _store_import(db, label, kind, parse_m3u_text(m3u_text), **update)
+
+
+async def import_source(db: DB, cfg: Config, label: str, kind: str, ref: str,
+                        **update) -> dict[str, Any]:
+    """Import from any authorized source kind through its adapter. The adapter
+    produces channels; `_store_import` (dedup, classify, persist) is unchanged."""
+    channels = await sources.require(kind).load(ref, cfg)
+    return _store_import(db, label, kind, channels, **update)
 
 
 async def fetch_playlist(cfg: Config, url: str) -> str:
