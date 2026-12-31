@@ -7,9 +7,12 @@ import subprocess
 import pytest
 
 from app import export
+from app.crypto import Cipher
 from app.database import DB
 from app.service import dashboard_data
 from tests.test_security_web import HAS_PLAYWRIGHT, NODE
+
+CIPHER = Cipher(b"\x07" * 32)
 
 # Schema and result exactly as v0.2.0 wrote them.
 V020_SCHEMA = """
@@ -65,18 +68,21 @@ def by_id(db):
 
 def test_upgrade_and_use_leave_old_rows_identical(v020):
     before = digest(v020)
-    db = DB(v020)
+    db = DB(v020, CIPHER)
     dashboard_data(db)
     export.to_csv(dashboard_data(db)["sources"])
     db.archive_source("old")
     db.restore_source("old")
     db.close()
-    DB(v020).close()                         # a second start
-    assert digest(v020) == before
+    db = DB(v020, CIPHER)                    # a second start
+    # Credentials are encrypted in the file; the original values are unchanged.
+    original = v020.with_suffix(".original")
+    original.write_bytes(db.snapshot())
+    assert digest(original) == before
 
 
 def test_old_results_are_labelled_and_not_ranked(v020):
-    db = DB(v020)
+    db = DB(v020, CIPHER)
     summary, src = by_id(db)
     old = src["old"]
     assert (old["status"], old["score"], old["metrics"]) == ("LEGACY_UNTRUSTED", None, {})
@@ -88,7 +94,7 @@ def test_old_results_are_labelled_and_not_ranked(v020):
 
 
 def test_a_new_result_wins_whatever_the_old_score_or_date(v020):
-    db = DB(v020)
+    db = DB(v020, CIPHER)
     db.add_source("new", "New", "m3u", 5, {})
     db.add_run("new", "STREAM_TESTED", 40.0, NEW)
     db.add_run("old", "STREAM_TESTED", 30.0, {**NEW, "label": "Old", "score": 30.0})
@@ -101,7 +107,7 @@ def test_a_new_result_wins_whatever_the_old_score_or_date(v020):
 
 
 def test_history_is_complete_and_labelled(v020):
-    db = DB(v020)
+    db = DB(v020, CIPHER)
     db.add_run("old", "STREAM_TESTED", 40.0, NEW)
     runs = db.list_runs("old")
     assert len(runs) == db.count_runs("old") == 27
@@ -111,7 +117,7 @@ def test_history_is_complete_and_labelled(v020):
 
 
 def test_stored_results_cannot_be_modified(v020):
-    db = DB(v020)
+    db = DB(v020, CIPHER)
     db.add_run("old", "STREAM_TESTED", 40.0, NEW)
     for sql in ("UPDATE runs SET score=1", "UPDATE runs SET result_json='{}' WHERE id=1"):
         with pytest.raises(sqlite3.IntegrityError, match="cannot be modified"):
@@ -119,7 +125,7 @@ def test_stored_results_cannot_be_modified(v020):
 
 
 def test_exports_mark_old_results(v020):
-    rows = dashboard_data(DB(v020))["sources"]
+    rows = dashboard_data(DB(v020, CIPHER))["sources"]
     head, *lines = [ln.split(",") for ln in export.to_csv(rows).splitlines()]
     got = {r[1]: dict(zip(head, r)) for r in lines}
     assert got["Old"]["trust"] == "LEGACY_UNTRUSTED" and got["Old"]["legacy_score"] == "99.0"

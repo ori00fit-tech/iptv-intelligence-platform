@@ -9,6 +9,7 @@ from typing import Any
 
 import yaml
 
+from .crypto import default_key_path
 from .net.policy import NetworkPolicy
 from .redact import RedactingFormatter
 
@@ -58,6 +59,7 @@ class SecurityConfig:
     idle_days: float = 7.0
     allowed_hosts: list[str] = field(default_factory=list)
     max_upload_bytes: int = 10 * 1024 * 1024
+    key_file: Path = field(default_factory=default_key_path)
 
 
 @dataclass
@@ -79,6 +81,16 @@ class Config:
 def _resolve(path_str: str) -> Path:
     p = Path(path_str)
     return p if p.is_absolute() else _ROOT / p
+
+
+def _key_path(value: str | None) -> Path:
+    path = Path(value).expanduser() if value else default_key_path()
+    if not path.is_absolute():
+        raise ValueError("security.key_file must be an absolute path")
+    if _ROOT.resolve() in path.resolve().parents:
+        raise ValueError("security.key_file must be outside the project folder, or a copy "
+                         "of the folder would contain both the data and its key")
+    return path
 
 
 def load_config(path: str | Path | None = None) -> Config:
@@ -128,6 +140,7 @@ def load_config(path: str | Path | None = None) -> Config:
             session_days=float(sec.get("session_days", 30)),
             idle_days=float(sec.get("idle_days", 7)),
             allowed_hosts=[str(h) for h in (sec.get("allowed_hosts") or [])],
+            key_file=_key_path(sec.get("key_file")),
             max_upload_bytes=int(float(sec.get("max_upload_mb", 10)) * 1024 * 1024),
         ),
         network=NetworkPolicy.from_config(

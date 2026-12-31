@@ -23,6 +23,7 @@ def write_config(folder: Path, port: int = 8000, allow: list[str] | None = None)
     raw["database"]["path"] = str(folder / "test.db")
     raw["logging"]["file"] = str(folder / "test.log")
     raw["benchmark"].update(sample_seconds=2, timeout_seconds=8, repeats=1)
+    raw["security"]["key_file"] = str(folder / "keys" / "secret.key")
     raw["network"] = {"allow_private_targets": bool(allow),
                       "allowed_private_targets": allow or []}
     path = folder / "config.yaml"

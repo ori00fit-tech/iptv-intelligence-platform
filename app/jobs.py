@@ -56,6 +56,9 @@ class JobManager:
     def get(self, job_id: str) -> Optional[Job]:
         return self.jobs.get(job_id)
 
+    def busy(self) -> bool:
+        return sum(j.status not in _FINISHED for j in self.jobs.values()) >= MAX_ACTIVE_JOBS
+
     async def _emit(self, job: Job, event: dict) -> None:
         if event is not _END:
             event = sanitize(event)
@@ -66,7 +69,7 @@ class JobManager:
     def start(self, source_id: str, sample_size: Optional[int]) -> Job:
         if not self.db.get_source(source_id):
             raise KeyError(f"source {source_id} not found")
-        if sum(j.status not in _FINISHED for j in self.jobs.values()) >= MAX_ACTIVE_JOBS:
+        if self.busy():
             raise TooManyJobs("Another benchmark is running. Wait for it or cancel it.")
         for old in [j.id for j in self.jobs.values()
                     if j.status in _FINISHED][:-MAX_KEPT_JOBS]:

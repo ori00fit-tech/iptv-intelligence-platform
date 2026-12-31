@@ -121,3 +121,4 @@ tbody tr:hover{background:#0f1726}
 #histTable{min-width:0}
 #histTable td:first-child{white-space:normal}
 .note{white-space:normal;min-width:180px}
+.warn{color:var(--warn)}

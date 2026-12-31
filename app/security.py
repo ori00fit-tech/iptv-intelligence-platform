@@ -15,6 +15,7 @@ from .auth import COOKIE_NAME, AuthManager
 PUBLIC_PATHS = {"/login", "/api/health", "/api/auth/login",
                 "/static/login.js", "/static/style.css"}
 LOGIN_BODY_LIMIT = 4096
+RESTORE_BODY_LIMIT = 256 * 1024 * 1024
 
 _HEADERS = {
     "Content-Security-Policy": (
@@ -89,7 +90,8 @@ class SecurityMiddleware:
             await send(message)
 
         headers = Headers(scope=scope)
-        limit = LOGIN_BODY_LIMIT if path == "/api/auth/login" else self.max_body
+        limit = {"/api/auth/login": LOGIN_BODY_LIMIT,
+                 "/api/restore": RESTORE_BODY_LIMIT}.get(path, self.max_body)
         refusal = self._refuse(scope["method"], path, headers, limit)
         if refusal is not None:
             return await refusal(scope, receive, guarded_send)

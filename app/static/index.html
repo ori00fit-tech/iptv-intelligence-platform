@@ -21,7 +21,7 @@
   <button class="tab active" data-tab="dashboard">Dashboard</button>
   <button class="tab" data-tab="import">Import</button>
   <button class="tab" data-tab="compare">Compare</button>
-  <button class="tab" data-tab="devices">Devices</button>
+  <button class="tab" data-tab="devices">Settings</button>
 </nav>
 
 <!-- Live benchmark panel (hidden until a job runs) -->
@@ -140,6 +140,30 @@
 
   <!-- DEVICES -->
   <section class="view hidden" id="view-devices">
+    <div class="panel">
+      <div class="panel-head"><h2>Backup</h2></div>
+      <form id="backupForm" class="form">
+        <label>New passphrase (at least 10 characters)
+          <input type="password" name="passphrase" minlength="10" autocomplete="new-password" required /></label>
+        <label>Repeat it
+          <input type="password" name="repeat" autocomplete="new-password" required /></label>
+        <button class="btn" type="submit">Download encrypted backup</button>
+        <p class="hint">If you forget the passphrase, the backup cannot be opened by anyone.</p>
+        <p id="plainHttp" class="hint warn hidden">This connection is not encrypted. On Wi-Fi you
+          do not trust, make and restore backups on the computer itself.</p>
+      </form>
+    </div>
+    <div class="panel">
+      <div class="panel-head"><h2>Restore</h2></div>
+      <form id="restoreForm" class="form">
+        <label>Backup file<input type="file" name="file" accept=".iptvbak" required /></label>
+        <label>Its passphrase
+          <input type="password" name="passphrase" autocomplete="off" /></label>
+        <button class="btn danger" type="submit">Replace all data</button>
+        <p class="hint">The current data is first saved in the backups folder on the computer.
+          Paired devices are not affected.</p>
+      </form>
+    </div>
     <div class="panel">
       <div class="panel-head"><h2>Paired devices</h2></div>
       <div class="table-wrap"><table id="deviceTable"><thead><tr>

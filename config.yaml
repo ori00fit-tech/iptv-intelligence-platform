@@ -17,6 +17,9 @@ security:
   # IP addresses and localhost always work. List any other name you use to
   # open the dashboard, e.g. "mypc.local".
   allowed_hosts: []
+  # The encryption key. Default: a file in your user profile (its path is shown
+  # when it is created). It must stay outside this folder.
+  # key_file: "/absolute/path/secret.key"
 
 network:
   # Private/internal destinations are blocked. To test a server inside your own

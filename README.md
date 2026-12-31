@@ -13,7 +13,7 @@ See [CHANGELOG.md](CHANGELOG.md) for what's new in 0.2.0.
 > streams you own or are explicitly authorized to test. It never fabricates
 > measurements. Passwords, tokens, stream paths and MAC addresses are removed
 > from the API, dashboard, logs and reports. Imported stream URLs **are** kept
-> in the local database, unencrypted for now, because benchmarks need them. The offline inventory feature only parses a text list
+> in the local database, encrypted, because benchmarks need them. The offline inventory feature only parses a text list
 > you already have and shows it **masked** — it performs no network access.
 
 ---
@@ -68,7 +68,7 @@ in the terminal. A PIN works for one device; the next one is then printed.
 ## Security notes
 
 - Sessions last 30 days, or 7 days without use. Revoke a device in the
-  **Devices** tab, or all of them with `python run.py --revoke-all-devices`.
+  **Settings** tab, or all of them with `python run.py --revoke-all-devices`.
 - Traffic is plain HTTP unless you set `ssl_certfile` and `ssl_keyfile`. On
   Wi-Fi you do not trust, others could capture the PIN or session cookie.
 - Do not expose the port to the internet or forward it on your router.
@@ -118,6 +118,38 @@ Limits: results include your own network, so compare sources from the same place
 at a similar time. Eight seconds cannot show problems that appear after minutes.
 FFmpeg starts differently from a TV app, so use startup to compare sources, not
 as the exact wait on your TV. Stalls before the first keyframe are not visible.
+
+## Encryption and backups
+
+- Stream URLs, and any other stored text containing credentials, are encrypted
+  with AES-256-GCM. Channel names, categories and scores are not.
+- The key is a file outside this folder, readable by your user only. Its path is
+  printed when it is created: `~/.config/iptv-intelligence/secret.key` on Linux,
+  `~/Library/Application Support/…` on macOS, `%APPDATA%\…` on Windows.
+- This protects a copied or shared database or project folder. It does **not**
+  protect against someone who can use your account on this computer.
+- **If the key is lost, the saved URLs cannot be read.** Only a passphrase backup
+  can bring them back, on this computer or another one.
+
+```bash
+python run.py --backup my.iptvbak      # asks for a passphrase of 10+ characters
+python run.py --restore my.iptvbak     # stop the dashboard first
+```
+
+Both are also in the **Settings** tab. Over plain HTTP the passphrase crosses your
+Wi-Fi unencrypted, so prefer the computer itself. **A forgotten passphrase cannot
+be recovered.** Backups never include paired devices.
+
+Restoring replaces everything, after saving the current data in `data/backups/`.
+Those safety copies need this computer's key. They still contain sources you later
+delete permanently, so remove old ones you no longer need.
+
+**Upgrading from v0.2.0** encrypts the existing database at the first start, after
+a safety copy has been written and checked. v0.2.0 cannot use it afterwards. To go
+back, write a readable copy (not encrypted) and give it to v0.2.0 as its database:
+`python run.py --decrypt-backup data/backups/before-encryption-….iptvbak old.db`
+Old copies of the database and old log files are not touched: delete them yourself
+if they contain credentials.
 
 ## Results from v0.2.0
 

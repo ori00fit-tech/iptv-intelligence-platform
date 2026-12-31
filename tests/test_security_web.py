@@ -13,10 +13,13 @@ from fastapi.testclient import TestClient
 
 import app.analysis.benchmark as bench
 from app.auth import AuthManager, LockedOut
+from app.crypto import Cipher
 from app.database import DB
 from app.main import app, auth, cfg, db
 from app.models import ProbeResult, TestStatus
 from app.redact import redact_text, redact_url, sanitize
+
+CIPHER = Cipher(b"\x07" * 32)
 
 BASE = "http://127.0.0.1:8000"
 SECRETS = ("USER77", "PASS77", "TOKEN77")
@@ -83,7 +86,7 @@ class Clock:
 @pytest.fixture()
 def mgr(tmp_path):
     clock = Clock()
-    m = AuthManager(DB(tmp_path / "a.db").connection, session_days=30, idle_days=7, clock=clock)
+    m = AuthManager(DB(tmp_path / "a.db", CIPHER).connection, session_days=30, idle_days=7, clock=clock)
     return m, clock
 
 
@@ -115,12 +118,12 @@ def test_pin_lockout_and_rotation(mgr):
 
 
 def test_token_is_stored_hashed_and_survives_restart(tmp_path):
-    a = DB(tmp_path / "a.db")
+    a = DB(tmp_path / "a.db", CIPHER)
     m = AuthManager(a.connection)
     t = m.pair(m.current_pin, "d", "ip")
     a.close()
     assert t.encode() not in (tmp_path / "a.db").read_bytes()
-    assert AuthManager(DB(tmp_path / "a.db").connection).device_for(t)
+    assert AuthManager(DB(tmp_path / "a.db", CIPHER).connection).device_for(t)
 
 
 # --- Host / Origin ---
@@ -185,9 +188,12 @@ def test_no_credentials_in_any_output(client, monkeypatch, caplog):
     sid = r.json()["source_id"]
     texts = [r.text, client.post(f"/api/sources/{sid}/benchmark/sync", json={}).text]
     # A run written by v0.2.0 still holds raw URLs; it must be masked when read.
-    db.add_run(sid, "STREAM_TESTED", 50.0, {
-        "label": "old", "score": 50.0, "status": "STREAM_TESTED", "metrics": {},
-        "probes": [{"url": STREAM, "error": STREAM}]})
+    db.connection.execute(
+        "INSERT INTO runs(source_id,created_at,status,score,result_json) VALUES(?,?,?,?,?)",
+        (sid, time.time(), "STREAM_TESTED", 50.0, json.dumps({
+            "label": "old", "score": 50.0, "status": "STREAM_TESTED", "metrics": {},
+            "probes": [{"url": STREAM, "error": STREAM}]})))
+    db.connection.commit()
     texts += [client.get(p).text for p in (
         "/api/dashboard", "/api/sources", f"/api/sources/{sid}/channels",
         f"/api/sources/{sid}/history", "/api/export?format=json", "/api/export?format=csv")]

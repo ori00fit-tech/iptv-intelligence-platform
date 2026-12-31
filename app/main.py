@@ -1,6 +1,8 @@
 """FastAPI application — REST API + dashboard for IPTV Intelligence."""
 from __future__ import annotations
 
+import asyncio
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Optional
@@ -10,10 +12,11 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, export
+from . import __version__, backup, export
 from .auth import COOKIE_NAME, AuthManager, LockedOut
 from .config import load_config, setup_logging
-from .database import DB
+from .crypto import Cipher, VaultError, create_key, load_key
+from .database import DB, restorable_content
 from .jobs import JobManager, TooManyJobs
 from .net.policy import FetchError, SSRFError
 from .parsers.inventory import parse_inventory_text
@@ -26,7 +29,22 @@ _STATIC = Path(__file__).resolve().parent / "static"
 
 cfg = load_config()
 logger = setup_logging(cfg)
-db = DB(cfg.db_path)
+
+
+def open_vault() -> Cipher:
+    path = cfg.security.key_file
+    if path.exists():
+        return load_key(path)
+    if DB.needs_existing_key(cfg.db_path):
+        raise VaultError(
+            f"The encryption key {path} is missing, so the saved data cannot be read. "
+            f"Put the key file back. If it is lost, move {cfg.db_path} away and restore "
+            "a passphrase backup.")
+    print(f"Creating encryption key: {path}", flush=True)
+    return create_key(path)
+
+
+db = DB(cfg.db_path, open_vault())
 jobs = JobManager(db, cfg)
 
 
@@ -280,6 +298,38 @@ async def api_inventory(
     if not content.strip():
         raise HTTPException(400, "No content provided.")
     return sanitize(parse_inventory_text(content))
+
+
+@app.post("/api/backup")
+async def api_backup(passphrase: str = Body(..., embed=True, max_length=1024)) -> Response:
+    if len(passphrase) < backup.MIN_PASSPHRASE:
+        raise HTTPException(
+            400, f"Use a passphrase of at least {backup.MIN_PASSPHRASE} characters.")
+    image = db.snapshot()
+    data = await asyncio.to_thread(backup.encrypt_backup, image, passphrase=passphrase)
+    name = time.strftime("iptv-backup-%Y%m%d-%H%M%S.iptvbak")
+    return Response(data, media_type="application/octet-stream",
+                    headers={"Content-Disposition": f"attachment; filename={name}"})
+
+
+@app.post("/api/restore")
+async def api_restore_backup(file: UploadFile = File(...),
+                             passphrase: str = Form("", max_length=1024)) -> dict:
+    """Replace all sources and results. The current data is saved first."""
+    blob = await file.read()
+
+    def read() -> dict:
+        return restorable_content(backup.decrypt_backup(
+            blob, passphrase=passphrase, device_key=db.cipher))
+    try:
+        content = await asyncio.to_thread(read)
+        if jobs.busy():
+            raise HTTPException(409, "A benchmark is running. Wait for it or cancel it.")
+        copy = db.replace_content(content)
+    except backup.BackupError as e:
+        raise HTTPException(400, str(e))
+    return {"sources": len(content["sources"]), "channels": len(content["channels"]),
+            "results": len(content["runs"]), "safety_copy": copy.name}
 
 
 @app.get("/api/export")

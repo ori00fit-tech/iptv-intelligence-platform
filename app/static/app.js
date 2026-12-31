@@ -239,6 +239,31 @@ async function loadDevices(){
 }
 $$(".tab").find(t=>t.dataset.tab==="devices").addEventListener("click",loadDevices);
 
+/* ---------- backup ---------- */
+if(location.protocol!=="https:"&&!["localhost","127.0.0.1","[::1]"].includes(location.hostname))
+  $("#plainHttp").classList.remove("hidden");
+async function busy(form,work){
+  const b=$("button",form);b.disabled=true;
+  try{await work();}catch(e){toast(e.detail||"Failed. Is the app still running?");}
+  finally{b.disabled=false;}
+}
+$("#backupForm").onsubmit=e=>{e.preventDefault();const f=e.target,d=new FormData(f);
+  if(d.get("passphrase")!==d.get("repeat"))return toast("The passphrases do not match.");
+  busy(f,async()=>{
+    const r=await fetch("/api/backup",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({passphrase:d.get("passphrase")})});
+    if(!r.ok)throw await r.json();
+    const a=document.createElement("a");a.href=URL.createObjectURL(await r.blob());
+    a.download=r.headers.get("Content-Disposition").split("filename=")[1];a.click();
+    setTimeout(()=>URL.revokeObjectURL(a.href),60000);f.reset();toast("Backup downloaded");
+  });};
+$("#restoreForm").onsubmit=e=>{e.preventDefault();const f=e.target;
+  if(!confirm("Replace all current sources and results with this backup?"))return;
+  busy(f,async()=>{
+    const r=await api("/api/restore",{method:"POST",body:new FormData(f)});
+    f.reset();toast(`Restored ${r.sources} sources and ${r.results} results`);load();
+  });};
+
 $("#refreshBtn").onclick=load;
 $("#filterText").oninput=renderTable;
 $("#sortBy").onchange=renderTable;

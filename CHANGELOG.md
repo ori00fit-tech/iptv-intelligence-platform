@@ -23,6 +23,18 @@ All notable changes to IPTV Intelligence.
 - `python-multipart` was missing, so a clean install could not start.
 - SSE viewers could miss events sent while history was being replayed.
 
+## [Unreleased] — 0.2.1 phase 4: data protection
+
+### Added
+- Stored stream URLs and other text containing credentials are encrypted. The key
+  file lives outside the project folder. A missing or wrong key stops the app.
+- Existing databases are encrypted at the first start, after a verified safety copy.
+- Passphrase-protected backup and restore, in the Settings tab and with
+  `--backup`, `--restore` and `--decrypt-backup`.
+
+### Changed
+- New dependency: `cryptography`. The Devices tab is now called Settings.
+
 ## [Unreleased] — 0.2.1 phase 3: historical data
 
 ### Changed
