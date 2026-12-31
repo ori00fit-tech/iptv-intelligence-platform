@@ -29,6 +29,7 @@ class Channel:
     tvg_id: Optional[str] = None
     logo: Optional[str] = None
     group_title: Optional[str] = None
+    id: Optional[int] = None              # row id once stored
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -40,6 +41,7 @@ class ProbeResult:
     numeric field stays None unless actually measured by ffprobe/ffmpeg."""
     url: str
     name: Optional[str] = None
+    channel_id: Optional[int] = None
     status: TestStatus = TestStatus.NOT_TESTED
     connect_s: Optional[float] = None               # DNS + TCP connect
     time_to_first_frame_s: Optional[float] = None
@@ -86,6 +88,8 @@ class SourceResult:
     notes: list[str] = field(default_factory=list)
     coverage: dict[str, Any] = field(default_factory=dict)
     stats: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # Scores from the tested channels of one kind only (sports, Arabic, ...).
+    groups: dict[str, dict[str, Any]] = field(default_factory=dict)
     # 2 = packet-level measurements (v0.2.1+). Results without this field come
     # from the unreliable v0.2.0 method.
     method: int = 2

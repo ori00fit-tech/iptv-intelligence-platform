@@ -48,7 +48,10 @@ def score_source(
     source: SourceResult,
     probes: list[ProbeResult],
     cfg: ScoringConfig,
+    *,
+    breadth: bool = True,
 ) -> SourceResult:
+    """`breadth` counts the variety of content; it is off for a single kind."""
     ref = cfg.references
     attempted = [p for p in probes if p.status != TestStatus.NOT_TESTED]
     tested = [p for p in probes if p.status == TestStatus.STREAM_TESTED]
@@ -101,7 +104,7 @@ def score_source(
         "stability": stability,
         # breadth of categories + languages, normalized softly
         "coverage": (_clamp((len(source.categories) + len(source.languages)) / 12.0)
-                     if source.channels_total else None),
+                     if breadth and source.channels_total else None),
     }
     sub: dict[str, float] = {k: v for k, v in raw.items() if v is not None}
     source.subscores = {k: round(v, 3) for k, v in sub.items()}

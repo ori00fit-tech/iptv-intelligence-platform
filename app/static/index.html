@@ -95,7 +95,8 @@
     <div class="panel">
       <div class="panel-head"><h2>Import from URL (authorized)</h2></div>
       <form id="urlForm" class="form">
-        <label>Label<input name="label" placeholder="e.g. My server HD" required /></label>
+        <label>Import as<select name="source_id" data-sources></select></label>
+        <label data-new>Label<input name="label" placeholder="e.g. My server HD" required /></label>
         <label>Playlist URL
           <input name="url" placeholder="https://your-authorized-host/playlist.m3u8" required /></label>
         <button class="btn" type="submit">Fetch &amp; import</button>
@@ -106,7 +107,8 @@
     <div class="panel">
       <div class="panel-head"><h2>Import M3U (paste / file)</h2></div>
       <form id="importForm" class="form">
-        <label>Label<input name="label" placeholder="e.g. My home M3U" required /></label>
+        <label>Import as<select name="source_id" data-sources></select></label>
+        <label data-new>Label<input name="label" placeholder="e.g. My home M3U" required /></label>
         <label>Paste M3U / M3U8
           <textarea name="playlist_text" rows="4"
             placeholder="#EXTM3U&#10;#EXTINF:-1 group-title=&quot;News&quot;,BBC&#10;http://your-authorized-source/stream.m3u8"></textarea></label>

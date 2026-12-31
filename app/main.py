@@ -23,8 +23,8 @@ from .net.policy import FetchError, SSRFError
 from .parsers.inventory import parse_inventory_text
 from .redact import install_log_redaction, sanitize
 from .security import SecurityMiddleware, session_token
-from .service import (import_playlist, import_playlist_from_url, run_benchmark,
-                      dashboard_data)
+from .service import (NeedsConfirmation, dashboard_data, fetch_playlist, import_playlist,
+                      run_benchmark)
 
 _STATIC = Path(__file__).resolve().parent / "static"
 
@@ -161,31 +161,63 @@ async def api_sources() -> dict:
     return sanitize({"sources": db.list_sources()})
 
 
+def _update_args(source_id: str, confirm: bool) -> dict:
+    """Arguments for giving an existing source a new playlist; {} for a new source."""
+    if not source_id:
+        return {}
+    if not db.get_source(source_id):
+        raise HTTPException(404, "source not found")
+    if jobs.busy():
+        raise HTTPException(409, "A benchmark is running. Wait for it or cancel it.")
+    return {"update": source_id, "confirmed": confirm}
+
+
+def _needs_confirmation(e: NeedsConfirmation) -> JSONResponse:
+    return JSONResponse({"detail": str(e), "needs_confirmation": True}, 409)
+
+
 @app.post("/api/sources/import")
 async def api_import(
-    label: str = Form(..., max_length=120),
+    label: str = Form("", max_length=120),
     playlist_text: Optional[str] = Form(None),
     file: Optional[UploadFile] = File(None),
+    source_id: str = Form("", max_length=64),
+    confirm: bool = Form(False),
 ) -> JSONResponse:
     text = playlist_text or ""
     if file is not None:
         text = (await file.read()).decode("utf-8", "replace")
     if not text.strip():
         raise HTTPException(400, "No playlist content provided.")
-    result = import_playlist(db, label.strip() or "Untitled", text)
+    try:
+        result = import_playlist(db, label.strip() or "Untitled", text,
+                                 **_update_args(source_id, confirm))
+    except NeedsConfirmation as e:
+        return _needs_confirmation(e)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
     return JSONResponse(sanitize(result))
 
 
 @app.post("/api/sources/import_url")
-async def api_import_url(label: str = Form(..., max_length=120),
-                         url: str = Form(..., max_length=4096)) -> JSONResponse:
+async def api_import_url(label: str = Form("", max_length=120),
+                         url: str = Form(..., max_length=4096),
+                         source_id: str = Form("", max_length=64),
+                         confirm: bool = Form(False)) -> JSONResponse:
+    _update_args(source_id, confirm)              # refuse before contacting anyone
     try:
-        result = await import_playlist_from_url(db, cfg, label.strip() or "Untitled", url.strip())
+        text = await fetch_playlist(cfg, url.strip())
+        result = import_playlist(db, label.strip() or "Untitled", text, kind="m3u_url",
+                                 **_update_args(source_id, confirm))
     except SSRFError as e:
         raise HTTPException(400, f"Blocked destination: {e}")
     except FetchError as e:
         raise HTTPException(400, f"Fetch failed: {e}")
-    return JSONResponse(sanitize(result))
+    except NeedsConfirmation as e:
+        return _needs_confirmation(e)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return JSONResponse(sanitize({**result, "imported_from_url": True}))
 
 
 def _require_ffmpeg() -> None:

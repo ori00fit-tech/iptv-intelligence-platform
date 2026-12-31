@@ -9,6 +9,7 @@ from typing import Any, Optional
 from .categorize import classify_all, tally
 from .config import Config
 from .database import DB
+from .matching import match
 from .models import Channel, ProbeResult, SourceResult, TestStatus
 from .parsers.m3u import parse_m3u_text, deduplicate
 from .net.safe_fetch import fetch_text
@@ -17,35 +18,62 @@ from .analysis.benchmark import benchmark_channels
 from .analysis.scoring import score_source
 
 
-def _store_import(db: DB, label: str, kind: str, channels) -> dict[str, Any]:
+class NeedsConfirmation(Exception):
+    """An update would replace most of a source's channels."""
+
+
+# Kinds of channels that are scored on their own: channel field, values.
+GROUPS = {
+    "sports": ("category", ("Sports", "Football")),
+    "movies_series": ("category", ("Movies", "Series")),
+    "arabic": ("language", ("Arabic", "Moroccan")),
+}
+
+
+def _store_import(db: DB, label: str, kind: str, channels, *,
+                  update: Optional[str] = None, confirmed: bool = False) -> dict[str, Any]:
+    """Add a source or, with `update`, give an existing one a new playlist."""
     channels, removed = deduplicate(channels)
     channels = classify_all(channels)
-    sid = uuid.uuid4().hex[:12]
-    categories = tally(channels, "category")
-    languages = tally(channels, "language")
-    countries = tally(channels, "country")
-    db.add_source(sid, label, kind, len(channels), {
+    meta = {
         "duplicates_removed": removed,
-        "categories": categories,
-        "languages": languages,
-        "countries": countries,
-    })
-    db.add_channels(sid, [c.to_dict() for c in channels])
-    return {
-        "source_id": sid, "label": label, "channels_total": len(channels),
-        "duplicates_removed": removed, "categories": categories,
-        "languages": languages, "countries": countries,
+        "categories": tally(channels, "category"),
+        "languages": tally(channels, "language"),
+        "countries": tally(channels, "country"),
     }
+    rows = [c.to_dict() for c in channels]
+    if update is None:
+        sid = uuid.uuid4().hex[:12]
+        db.add_source(sid, label, kind, len(channels), meta)
+        db.add_channels(sid, rows)
+        return {"source_id": sid, "label": label, "channels_total": len(channels), **meta}
+
+    src = db.get_source(update)
+    if not src:
+        raise KeyError(f"source {update} not found")
+    if not rows:
+        raise ValueError("This playlist has no channels, so nothing was changed.")
+    old = db.get_channels(update, include_removed=True)
+    ids = match(old, rows)
+    current = {c["id"] for c in old if not c["removed"]}
+    kept = len(current & set(ids))
+    if not confirmed and kept < len(current) / 2:
+        raise NeedsConfirmation(
+            f"Only {kept} of the {len(current)} channels in this source are in the new "
+            "playlist. It may belong to another source.")
+    changes = db.update_channels(update, old, rows, ids, meta)
+    return {"source_id": update, "label": src["label"], "updated": changes,
+            "channels_total": len(channels), **meta}
 
 
-def import_playlist(db: DB, label: str, m3u_text: str) -> dict[str, Any]:
-    return _store_import(db, label, "m3u", parse_m3u_text(m3u_text))
+def import_playlist(db: DB, label: str, m3u_text: str, *, kind: str = "m3u",
+                    **update) -> dict[str, Any]:
+    return _store_import(db, label, kind, parse_m3u_text(m3u_text), **update)
 
 
-async def import_playlist_from_url(db: DB, cfg: Config, label: str,
-                                   url: str) -> dict[str, Any]:
-    """Fetch an authorized playlist URL (SSRF-protected) and import it."""
-    text = await asyncio.to_thread(
+async def fetch_playlist(cfg: Config, url: str) -> str:
+    """Fetch an authorized playlist URL (SSRF-protected)."""
+    return await asyncio.to_thread(
         fetch_text,
         url,
         max_bytes=8 * 1024 * 1024,
@@ -53,15 +81,12 @@ async def import_playlist_from_url(db: DB, cfg: Config, label: str,
         policy=cfg.network,
         user_agent=cfg.benchmark.user_agent,
     )
-    result = _store_import(db, label, "m3u_url", parse_m3u_text(text))
-    result["imported_from_url"] = True
-    return result
 
 
 def channels_for(db: DB, sid: str) -> list[Channel]:
     rows = db.get_channels(sid)
     return [Channel(**{k: r.get(k) for k in
-            ("name", "url", "category", "country", "language", "group_title")})
+            ("id", "name", "url", "category", "country", "language", "group_title")})
             for r in rows]
 
 
@@ -80,6 +105,16 @@ def build_and_store_result(db: DB, cfg: Config, sid: str,
         countries=meta.get("countries", {}),
     )
     result = score_source(result, probes, cfg.scoring)
+    channels = {c["id"]: c for c in db.get_channels(sid, include_removed=True)}
+    for group, (attr, values) in GROUPS.items():
+        total = sum(getattr(result, {"category": "categories", "language": "languages"}[attr])
+                    .get(v, 0) for v in values)
+        if total:
+            part = [p for p in probes if channels.get(p.channel_id, {}).get(attr) in values]
+            g = score_source(SourceResult(source_id=sid, label="", channels_total=total),
+                             part, cfg.scoring, breadth=False)
+            result.groups[group] = {"score": g.score, "tested": g.channels_tested,
+                                    "ok": g.channels_ok, "total": total}
     payload = result.to_dict()
     payload["probes"] = [p.to_dict() for p in probes]
     db.add_run(sid, result.status.value, result.score, payload)
@@ -104,6 +139,7 @@ def dashboard_data(db: DB) -> dict[str, Any]:
         if run:
             res = run["result"]
             res["source_id"] = s["id"]
+            res["channels_total"] = s["channels_total"]      # the playlist may be newer
             results.append(res)
         else:
             results.append(_untrusted_result(s, db.latest_run(s["id"], trusted=False)))
@@ -133,9 +169,9 @@ def dashboard_data(db: DB) -> dict[str, Any]:
         "fastest_startup": _best(["metrics", "avg_startup_s"], reverse=False),
         "highest_bitrate": _best(["metrics", "avg_bitrate_kbps"], reverse=True),
         "most_stable": _best(["subscores", "stability"], reverse=True),
-        "best_sports": _best_by_category(scored, ("Sports", "Football")),
-        "best_arabic": _best_by_language(scored, ("Arabic", "Moroccan")),
-        "best_movies_series": _best_by_category(scored, ("Movies", "Series")),
+        "best_sports": _best_in_group(ranked, "sports"),
+        "best_arabic": _best_in_group(ranked, "arabic"),
+        "best_movies_series": _best_in_group(ranked, "movies_series"),
     }
     return sanitize({"summary": summary, "sources": ranked})
 
@@ -172,19 +208,9 @@ def _dig(d: dict, path: list[str]):
     return cur
 
 
-def _best_by_category(results, cats) -> Optional[str]:
-    best, best_score = None, -1.0
-    for r in results:
-        covered = sum((r.get("categories") or {}).get(c, 0) for c in cats)
-        if covered and r.get("score", 0) and r["score"] > best_score:
-            best, best_score = r["label"], r["score"]
-    return best
-
-
-def _best_by_language(results, langs) -> Optional[str]:
-    best, best_score = None, -1.0
-    for r in results:
-        covered = sum((r.get("languages") or {}).get(l, 0) for l in langs)
-        if covered and r.get("score", 0) and r["score"] > best_score:
-            best, best_score = r["label"], r["score"]
-    return best
+def _best_in_group(results: list[dict[str, Any]], group: str) -> Optional[str]:
+    """The source whose *tested* channels of this kind scored best. Results
+    older than v0.3 did not score kinds separately, so they make no claim."""
+    scored = [(score, r["label"]) for r in results
+              if (score := _dig(r, ["groups", group, "score"])) is not None]
+    return max(scored, key=lambda x: x[0])[1] if scored else None

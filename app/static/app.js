@@ -81,7 +81,7 @@ function renderTable(){
   $$("[data-hist]",tb).forEach(b=>b.onclick=()=>showHistory(b.dataset.hist));
 }
 async function load(){
-  const d=await api("/api/dashboard");STATE=d;renderSummary(d.summary);renderTable();
+  const d=await api("/api/dashboard");STATE=d;renderSummary(d.summary);renderTable();fillSourceChoices();
   $("#version").textContent="v"+d.version;
   $("#problems").innerHTML=d.problems.map(p=>`<div class="panel problem">${esc(p)}</div>`).join("");
   if(d.active_job&&!activeJob){
@@ -212,21 +212,42 @@ $("#resumeBtn").onclick=()=>ctrl("resume");
 $("#cancelBtn").onclick=()=>ctrl("cancel");
 
 /* ---------- import forms ---------- */
-$("#importForm").onsubmit=async e=>{e.preventDefault();
+// "New source", or an existing one that gets a newer playlist and keeps its history.
+function fillSourceChoices(){
+  $$("select[data-sources]").forEach(sel=>{
+    const before=sel.value;
+    sel.innerHTML=`<option value="">New source</option>`+STATE.sources.map(s=>
+      `<option value="${esc(s.source_id)}">Update: ${esc(s.label)}</option>`).join("");
+    if(STATE.sources.some(s=>s.source_id===before))sel.value=before;
+    sel.onchange=()=>{
+      const box=$("[data-new]",sel.form);box.classList.toggle("hidden",!!sel.value);
+      $("input",box).required=!sel.value;
+    };
+    sel.onchange();
+  });
+}
+async function importInto(form,path){
+  const fd=new FormData(form);
+  let r;
+  try{r=await api(path,{method:"POST",body:fd});}
+  catch(e){
+    if(!e.needs_confirmation)throw e;
+    if(!confirm(e.detail+"\n\nReplace the playlist anyway? Channels that are gone are hidden, and all results are kept."))return;
+    fd.set("confirm","true");r=await api(path,{method:"POST",body:fd});
+  }
+  const u=r.updated;
+  toast(u?`Updated: ${u.kept} kept, ${u.added} new, ${u.removed} gone`
+    :`Imported ${r.channels_total} channels (${r.duplicates_removed} duplicates removed)`);
+  form.reset();await load();gotoDashboard();
+}
+$("#importForm").onsubmit=e=>{e.preventDefault();
   const fd=new FormData(e.target);
   if(!fd.get("playlist_text")&&!(fd.get("file")&&fd.get("file").name))
     return toast("Paste a playlist or choose a file.");
-  try{const r=await api("/api/sources/import",{method:"POST",body:fd});
-    toast(`Imported ${r.channels_total} channels (${r.duplicates_removed} dupes removed)`);
-    e.target.reset();load();gotoDashboard();
-  }catch(err){toast("Import failed. "+why(err));}
+  busy(e.target,()=>importInto(e.target,"/api/sources/import"));
 };
-$("#urlForm").onsubmit=async e=>{e.preventDefault();
-  const fd=new FormData(e.target);
-  try{const r=await api("/api/sources/import_url",{method:"POST",body:fd});
-    toast(`Imported ${r.channels_total} channels from URL`);
-    e.target.reset();load();gotoDashboard();
-  }catch(err){toast(why(err));}
+$("#urlForm").onsubmit=e=>{e.preventDefault();
+  busy(e.target,()=>importInto(e.target,"/api/sources/import_url"));
 };
 $("#invForm").onsubmit=async e=>{e.preventDefault();
   const fd=new FormData(e.target);
@@ -265,6 +286,10 @@ function renderCompare(){
     ["Time stalled (%)",s=>metric((s.metrics||{}).avg_rebuffer_pct)],
     ["Interruptions",s=>metric((s.metrics||{}).avg_interruptions)],
     ["Decode errors",s=>metric((s.metrics||{}).avg_playback_errors)],
+    ...[["Sports score","sports"],["Movies/series score","movies_series"],["Arabic score","arabic"]]
+      .map(([k,g])=>[k,s=>{const x=(s.groups||{})[g];
+        return !x?metric(null):x.score!=null?`${esc(x.score)} <span class="muted sm">(${esc(x.ok)}/${esc(x.tested)} of ${esc(x.total)})</span>`
+          :`${metric(null)} <span class="muted sm">(${esc(x.tested)} of ${esc(x.total)} tested)</span>`;}]),
     ["Categories",s=>Object.keys(s.categories||{}).length],
     ["Languages",s=>Object.keys(s.languages||{}).length],
   ];

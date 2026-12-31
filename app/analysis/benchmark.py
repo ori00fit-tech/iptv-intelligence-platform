@@ -53,7 +53,7 @@ async def _probe_channel(ch: Channel, cfg: BenchmarkConfig,
     except Exception as exc:  # never crash the batch
         res = ProbeResult(url=ch.url, status=TestStatus.TEST_FAILED,
                           error=redact_text(str(exc))[:300])
-    res.name = ch.name
+    res.name, res.channel_id = ch.name, ch.id
     return res
 
 

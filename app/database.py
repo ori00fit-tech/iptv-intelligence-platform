@@ -16,7 +16,7 @@ from typing import Any, Optional
 from . import backup
 from .config import restrict_to_owner
 from .crypto import PREFIX, Cipher, VaultError
-from .redact import sanitize
+from .redact import redact_text, sanitize
 
 logger = logging.getLogger("iptv_intelligence")
 
@@ -51,6 +51,23 @@ CREATE TABLE IF NOT EXISTS archived_sources (
     archived_at REAL NOT NULL,
     FOREIGN KEY(source_id) REFERENCES sources(id) ON DELETE CASCADE
 );
+-- Channels that a playlist update no longer contains: hidden, never deleted.
+CREATE TABLE IF NOT EXISTS removed_channels (
+    channel_id INTEGER PRIMARY KEY,
+    removed_at REAL NOT NULL,
+    FOREIGN KEY(channel_id) REFERENCES channels(id) ON DELETE CASCADE
+);
+-- Which channel each measurement of a result belongs to; NULL when unknown.
+CREATE TABLE IF NOT EXISTS run_channels (
+    run_id INTEGER NOT NULL,
+    position INTEGER NOT NULL,           -- index in the result's "probes"
+    channel_id INTEGER,
+    PRIMARY KEY(run_id, position),
+    FOREIGN KEY(run_id) REFERENCES runs(id) ON DELETE CASCADE,
+    FOREIGN KEY(channel_id) REFERENCES channels(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS run_channels_by_channel ON run_channels(channel_id);
+CREATE INDEX IF NOT EXISTS channels_by_source ON channels(source_id);
 CREATE TABLE IF NOT EXISTS vault (name TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
 
@@ -68,6 +85,8 @@ _CONTENT = {
                  "group_title"),
     "runs": ("id", "source_id", "created_at", "status", "score", "result_json"),
     "archived_sources": ("source_id", "archived_at"),
+    "removed_channels": ("channel_id", "removed_at"),
+    "run_channels": ("run_id", "position", "channel_id"),
 }
 
 
@@ -161,6 +180,7 @@ class DB:
             # False while every row is still exactly as an older version wrote it.
             self._converted = self._vault("runs_checked") is not None
             self._encrypt_existing()
+            self._link_old_runs()
             self._scrub()
         except BaseException:
             self._conn.close()
@@ -265,6 +285,42 @@ class DB:
         if total:
             logger.info("encrypted %d stored records; safety copy: %s", total, copy.name)
 
+    # --- which channel was measured ---
+    def _missing_links(self) -> list[tuple[int, int, Optional[int]]]:
+        """Links for results written by v0.2.1, which stored only names. A name
+        counts only if one channel of the source, and one probe, carries it."""
+        rows = self._conn.execute(
+            f"SELECT id,source_id,result_json FROM runs WHERE {_IS_TRUSTED} AND NOT EXISTS"
+            " (SELECT 1 FROM run_channels WHERE run_id=runs.id) ORDER BY source_id").fetchall()
+        links: list[tuple[int, int, Optional[int]]] = []
+        sid, ids = None, {}
+        for row in rows:
+            if row["source_id"] != sid:
+                sid, ids = row["source_id"], {}
+                for c in self.get_channels(sid, include_removed=True):
+                    name = redact_text(c["name"] or "")   # results hold redacted names
+                    ids[name] = None if name in ids else c["id"]
+            result = json.loads(_convert(self.cipher, "runs", dict(row), seal=False)["result_json"])
+            names = [p.get("name") if isinstance(p, dict) else None
+                     for p in result.get("probes") or []]
+            links += [(row["id"], i, ids.get(n) if n and names.count(n) == 1 else None)
+                      for i, n in enumerate(names)]
+        return links
+
+    def _link_old_runs(self) -> None:
+        """Done once, before any playlist update can change the names."""
+        conn = self._conn
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            links = self._missing_links()
+            if links:
+                self._write_safety_copy("before-0.3")
+                conn.executemany("INSERT INTO run_channels VALUES(?,?,?)", links)
+            conn.commit()
+        except BaseException:
+            conn.rollback()
+            raise
+
     # --- backups ---
     def snapshot(self) -> bytes:
         """The whole content, decrypted, as an in-memory SQLite image."""
@@ -305,6 +361,8 @@ class DB:
             conn.execute("INSERT OR REPLACE INTO vault VALUES('runs_checked',"
                          "(SELECT COALESCE(MAX(id),0) FROM runs))")
             conn.execute("INSERT OR REPLACE INTO vault VALUES('scrub_pending','1')")
+            # A backup made by an older version has no links yet.
+            conn.executemany("INSERT INTO run_channels VALUES(?,?,?)", self._missing_links())
             conn.commit()
         except BaseException:
             conn.rollback()
@@ -369,14 +427,60 @@ class DB:
             for c in channels])
         self._conn.commit()
 
-    def get_channels(self, sid: str) -> list[dict[str, Any]]:
+    def get_channels(self, sid: str, include_removed: bool = False) -> list[dict[str, Any]]:
         rows = self._conn.execute(
-            "SELECT source_id,name,url,category,country,language,group_title FROM channels"
-            " WHERE source_id=? ORDER BY id", (sid,)).fetchall()
+            "SELECT c.*, r.channel_id IS NOT NULL AS removed FROM channels c"
+            " LEFT JOIN removed_channels r ON r.channel_id=c.id WHERE c.source_id=?"
+            + ("" if include_removed else " AND r.channel_id IS NULL") + " ORDER BY c.id",
+            (sid,)).fetchall()
         out = [_convert(self.cipher, "channels", dict(r), seal=False) for r in rows]
         for c in out:
             del c["source_id"]
+            if not include_removed:
+                del c["removed"]
         return out
+
+    def update_channels(self, sid: str, old: list[dict[str, Any]], new: list[dict[str, Any]],
+                        ids: list[Optional[int]], meta: dict[str, Any]) -> dict[str, int]:
+        """Replace a source's playlist. `ids` says which old channel each new one
+        continues. Channels that are gone are hidden, and results stay as they
+        are. The state before is saved first."""
+        conn, cols = self._conn, _CONTENT["channels"][2:]
+        before = {c["id"]: c for c in old}
+        count = {"added": 0, "changed": 0, "removed": 0, "kept": 0}
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            self._write_safety_copy("before-update")
+            for c, cid in zip(new, ids):
+                row = {"source_id": sid, **{k: c.get(k) for k in cols}}
+                if cid is None:
+                    count["added"] += 1
+                    _insert(conn, "channels", [_convert(self.cipher, "channels", row, seal=True)])
+                    continue
+                count["kept"] += 1
+                diff = [k for k in cols if row[k] != before[cid][k]]
+                if diff:
+                    count["changed"] += 1
+                    sealed = _convert(self.cipher, "channels", row, seal=True)
+                    conn.execute(f"UPDATE channels SET {','.join(k + '=?' for k in diff)}"
+                                 " WHERE id=? AND source_id=?",
+                                 (*[sealed[k] for k in diff], cid, sid))
+                if before[cid]["removed"]:
+                    conn.execute("DELETE FROM removed_channels WHERE channel_id=?", (cid,))
+            used = set(ids)
+            gone = [i for i, c in before.items() if not c["removed"] and i not in used]
+            count["removed"] = len(gone)
+            conn.executemany("INSERT INTO removed_channels VALUES(?,?)",
+                             [(i, time.time()) for i in gone])
+            source = _convert(self.cipher, "sources", {
+                "id": sid, "meta_json": json.dumps(meta, ensure_ascii=False)}, seal=True)
+            conn.execute("UPDATE sources SET channels_total=?, meta_json=? WHERE id=?",
+                         (len(new), source["meta_json"], sid))
+            conn.commit()
+        except BaseException:
+            conn.rollback()
+            raise
+        return count
 
     # --- runs ---
     def add_run(self, sid: str, status: str, score: Optional[float],
@@ -388,8 +492,11 @@ class DB:
             (sid, time.time(), status, score, self.cipher.seal_result(
                 json.dumps(sanitize(result)), f"runs.result_json|{sid}")),
         )
+        run_id = int(cur.lastrowid)
+        self._conn.executemany("INSERT INTO run_channels VALUES(?,?,?)", [
+            (run_id, i, p.get("channel_id")) for i, p in enumerate(result.get("probes") or [])])
         self._conn.commit()
-        return int(cur.lastrowid)
+        return run_id
 
     def latest_run(self, sid: str, trusted: Optional[bool] = None) -> Optional[dict[str, Any]]:
         """Newest result; optionally only trusted, or only legacy, ones."""

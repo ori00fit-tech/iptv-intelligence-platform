@@ -2,6 +2,20 @@
 
 All notable changes to IPTV Intelligence.
 
+## [Unreleased] — 0.3.0
+
+### Added
+- A source can be given a newer playlist (Import → "Update: …"). Channels are
+  recognized and keep their history; channels that are gone are hidden, not deleted.
+- Every measurement is linked to its channel. Results of v0.2.1 are linked when the
+  channel's name is unique in its source, and otherwise left unlinked.
+- Separate sports, movies/series and Arabic scores in the comparison.
+
+### Fixed
+- "Best sports", "Best Arabic" and "Best movies/series" named the best source that
+  *has* such channels, even if none were tested. They now use only tested channels
+  of that kind, with the same minimum as any score.
+
 ## [0.2.1] — 2026-12-31
 
 Security, trustworthy measurements and data protection. Scores are not comparable
