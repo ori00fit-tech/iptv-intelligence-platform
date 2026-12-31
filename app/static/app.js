@@ -97,9 +97,9 @@ async function showHistory(sid){
     (total>runs.length?` (latest ${runs.length} of ${total})`:` (${total})`);
   $("#histTable tbody").innerHTML=runs.map(r=>
     `<tr><td>${esc(new Date(r.created_at*1000).toLocaleString())}</td>
-     <td><span class="pill ${esc(r.status)}">${esc(r.status)}</span></td>
-     <td>${r.trust==="TRUSTED"?fmt(r.score)
-        :`<s class="muted">${fmt(r.score)}</s> <span class="pill LEGACY_UNTRUSTED">LEGACY_UNTRUSTED</span>`}</td></tr>`).join("")
+     <td>${r.trust==="TRUSTED"?`<span class="pill ${esc(r.status)}">${esc(r.status)}</span>`
+        :`<span class="pill LEGACY_UNTRUSTED">LEGACY_UNTRUSTED</span>`}</td>
+     <td>${r.trust==="TRUSTED"?fmt(r.score):`<s class="muted">${fmt(r.score)}</s>`}</td></tr>`).join("")
     ||`<tr><td colspan="3" class="muted">No runs yet.</td></tr>`;
   $("#historyPanel").classList.remove("hidden");
   $("#historyPanel").scrollIntoView({behavior:"smooth"});

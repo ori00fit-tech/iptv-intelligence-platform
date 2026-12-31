@@ -118,4 +118,6 @@ tbody tr:hover{background:#0f1726}
   .brand{font-size:15px} .tag{display:none}
   .live{top:102px}
 }
+#histTable{min-width:0}
+#histTable td:first-child{white-space:normal}
 .note{white-space:normal;min-width:180px}

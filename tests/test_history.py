@@ -169,6 +169,9 @@ const {chromium, devices} = require('playwright');
   await row.locator('[data-hist]').click();
   await p.waitForSelector('#histTable .LEGACY_UNTRUSTED');
   const marked = await p.locator('#histTable .LEGACY_UNTRUSTED').count();
+  // Label and score must fit on the phone's screen without scrolling sideways.
+  const cut = await p.evaluate(() => [...document.querySelectorAll('#histTable td, #histTable .pill')]
+    .filter(e => e.getBoundingClientRect().right > innerWidth).length);
   await row.locator('[data-del]').click();
   const afterDismiss = await row.count();
   accept = true;
@@ -176,7 +179,7 @@ const {chromium, devices} = require('playwright');
   await p.locator('#archiveTable tr', {hasText: 'Old'}).waitFor();
   await p.click('[data-restore]');
   await row.waitFor();
-  console.log(JSON.stringify({text, marked, afterDismiss, asked: asked.length, errors}));
+  console.log(JSON.stringify({text, marked, cut, afterDismiss, asked: asked.length, errors}));
   await b.close();
 })().catch(e => { console.error(e); process.exit(1); });
 """
@@ -185,5 +188,5 @@ const {chromium, devices} = require('playwright');
     assert out.returncode == 0, out.stderr
     res = json.loads(out.stdout)
     assert "LEGACY_UNTRUSTED" in res["text"] and "99" in res["text"]
-    assert res["marked"] == 26 and res["afterDismiss"] == 1 and res["asked"] == 2
+    assert res["marked"] == 26 and res["cut"] == 0 and res["afterDismiss"] == 1 and res["asked"] == 2
     assert res["errors"] == []
