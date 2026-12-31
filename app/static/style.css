@@ -171,6 +171,17 @@ tbody tr:hover{background:#0f1726}
     border-radius:10px;font-size:13px;padding:0 4px}
   #archiveTable,#deviceTable{min-width:0}
   #archiveTable td,#deviceTable td{white-space:normal;overflow-wrap:anywhere}
+  /* Best-source table becomes one card per channel instead of scrolling. */
+  #bestTable{min-width:0;display:block}
+  #bestTable thead{display:none}
+  #bestTable tbody{display:block}
+  #bestTable tr{display:grid;grid-template-columns:1fr 1fr;gap:6px 12px;
+    padding:10px 0;border-bottom:1px solid var(--line)}
+  #bestTable td{padding:0;border:0;white-space:normal;overflow-wrap:anywhere;min-width:0}
+  #bestTable td[data-label]::before{content:attr(data-label);display:block;
+    color:var(--muted);font-size:11px}
+  #bestTable td:nth-child(1){grid-column:1/-1;font-weight:700}
+  #bestTable td:last-child{grid-column:1/-1}
 }
 #histTable{min-width:0}
 #histTable td:first-child{white-space:normal}

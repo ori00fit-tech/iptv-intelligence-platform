@@ -29,7 +29,7 @@ $$(".tab").forEach(t=>t.onclick=()=>{
   t.classList.add("active");
   $$(".view").forEach(v=>v.classList.add("hidden"));
   $("#view-"+t.dataset.tab).classList.remove("hidden");
-  if(t.dataset.tab==="compare"){renderComparePicker();listVersions();}
+  if(t.dataset.tab==="compare"){renderComparePicker();listVersions();loadBestSources();}
 });
 
 /* ---------- dashboard ---------- */
@@ -462,6 +462,32 @@ $("#invForm").onsubmit=async e=>{e.preventDefault();
   }catch(err){toast(why(err));}
 };
 function gotoDashboard(){$$(".tab").find(t=>t.dataset.tab==="dashboard").click();}
+
+/* ---------- compare: best source per channel ---------- */
+function bestSourceCell(c){
+  return c.best?`${esc(c.best.label)} <span class="muted sm">(${esc(c.best.score)})</span>`:metric(null);
+}
+const sourcesCell=sources=>sources.map(s=>
+  `${esc(s.label)}: ${s.score==null?metric(null):esc(s.score)}`).join("<br>");
+async function loadBestSources(){
+  let d;
+  try{d=await api("/api/compare");}catch{$("#bestTable").innerHTML="";$("#bestWins").textContent="";return;}
+  const summary=d.summary||[],rows=d.channels||[];
+  $("#bestWins").textContent=summary.length?
+    "Serves most best: "+summary.map(w=>`${w.label} (${w.wins})`).join(" · "):"";
+  const HEAD=["Channel","Category","Best source","Spread","All sources"];
+  const tb=$("#bestTable");
+  if(!rows.length){
+    tb.innerHTML=`<tbody><tr><td class="muted">Needs a channel that is in at least two scored sources.</td></tr></tbody>`;
+    return;
+  }
+  tb.innerHTML=`<thead><tr>${HEAD.map(h=>`<th>${esc(h)}</th>`).join("")}</tr></thead><tbody>`+
+    rows.map(c=>`<tr><td>${esc(c.display)}</td><td>${fmt(c.category)}</td>`+
+      `<td>${bestSourceCell(c)}</td><td>${metric(c.spread)}</td>`+
+      `<td>${sourcesCell(c.sources)}</td></tr>`).join("")+`</tbody>`;
+  // On a phone each row becomes a card, so every value carries its column name.
+  $$("#bestTable tbody tr").forEach(tr=>[...tr.cells].forEach((td,i)=>td.dataset.label=HEAD[i]));
+}
 
 /* ---------- compare ---------- */
 function renderComparePicker(){
