@@ -21,7 +21,7 @@ from .crypto import Cipher, VaultError, create_key, is_sensitive, load_key
 from .database import DB, restorable_content
 from .jobs import JobManager, TooManyJobs
 from .net.policy import FetchError, SSRFError
-from .parsers.inventory import parse_inventory_text
+from .parsers.inventory import parse_inventory
 from .redact import install_log_redaction, sanitize
 from .security import SecurityMiddleware, session_token
 from .selection import Selection
@@ -424,7 +424,8 @@ async def api_inventory(
         content = (await file.read()).decode("utf-8", "replace")
     if not content.strip():
         raise HTTPException(400, "No content provided.")
-    return sanitize(parse_inventory_text(content))
+    filename = getattr(file, "filename", None) if file is not None else None
+    return sanitize(parse_inventory(content, filename=filename))
 
 
 @app.post("/api/backup")
