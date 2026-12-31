@@ -38,7 +38,24 @@ CREATE TABLE IF NOT EXISTS runs (
     result_json TEXT,
     FOREIGN KEY(source_id) REFERENCES sources(id) ON DELETE CASCADE
 );
+-- Hides a source without touching it, its channels or its results.
+CREATE TABLE IF NOT EXISTS archived_sources (
+    source_id TEXT PRIMARY KEY,
+    archived_at REAL NOT NULL,
+    FOREIGN KEY(source_id) REFERENCES sources(id) ON DELETE CASCADE
+);
+-- A stored measurement is a historical record: it can never be edited.
+CREATE TRIGGER IF NOT EXISTS runs_are_immutable BEFORE UPDATE ON runs
+BEGIN SELECT RAISE(ABORT, 'benchmark results cannot be modified'); END;
 """
+
+TRUSTED = "TRUSTED"
+LEGACY_UNTRUSTED = "LEGACY_UNTRUSTED"
+
+# Trust is derived when reading, from the method number inside each result, so
+# old rows never need to be rewritten to be marked. v0.2.0 stored no number.
+_IS_TRUSTED = ("COALESCE(CASE WHEN json_valid(result_json) "
+               "THEN json_extract(result_json, '$.method') END, 0) >= 2")
 
 
 class DB:
@@ -59,24 +76,45 @@ class DB:
     def add_source(self, sid: str, label: str, kind: str,
                    channels_total: int, meta: dict[str, Any]) -> None:
         self._conn.execute(
-            "INSERT OR REPLACE INTO sources(id,label,kind,created_at,channels_total,meta_json)"
+            "INSERT INTO sources(id,label,kind,created_at,channels_total,meta_json)"
             " VALUES(?,?,?,?,?,?)",
             (sid, label, kind, time.time(), channels_total, json.dumps(meta)),
         )
         self._conn.commit()
 
-    def list_sources(self) -> list[dict[str, Any]]:
+    def list_sources(self, archived: bool = False) -> list[dict[str, Any]]:
         rows = self._conn.execute(
-            "SELECT * FROM sources ORDER BY created_at DESC").fetchall()
+            "SELECT s.* FROM sources s LEFT JOIN archived_sources a ON a.source_id=s.id"
+            f" WHERE a.source_id IS {'NOT' if archived else ''} NULL"
+            " ORDER BY s.created_at DESC").fetchall()
         return [dict(r) for r in rows]
 
-    def get_source(self, sid: str) -> Optional[dict[str, Any]]:
-        r = self._conn.execute("SELECT * FROM sources WHERE id=?", (sid,)).fetchone()
-        return dict(r) if r else None
+    def get_source(self, sid: str, include_archived: bool = False) -> Optional[dict[str, Any]]:
+        r = self._conn.execute(
+            "SELECT s.*, a.archived_at FROM sources s"
+            " LEFT JOIN archived_sources a ON a.source_id=s.id WHERE s.id=?", (sid,)).fetchone()
+        if r is None or (r["archived_at"] is not None and not include_archived):
+            return None
+        return dict(r)
 
-    def delete_source(self, sid: str) -> None:
-        self._conn.execute("DELETE FROM sources WHERE id=?", (sid,))
+    def archive_source(self, sid: str) -> None:
+        self._conn.execute("INSERT OR IGNORE INTO archived_sources VALUES(?,?)",
+                           (sid, time.time()))
         self._conn.commit()
+
+    def restore_source(self, sid: str) -> bool:
+        cur = self._conn.execute("DELETE FROM archived_sources WHERE source_id=?", (sid,))
+        self._conn.commit()
+        return cur.rowcount > 0
+
+    def delete_archived_source(self, sid: str) -> bool:
+        """Permanently delete a source with its channels and results. Only an
+        archived source qualifies, so this always takes two separate steps."""
+        cur = self._conn.execute(
+            "DELETE FROM sources WHERE id=? AND id IN (SELECT source_id FROM archived_sources)",
+            (sid,))
+        self._conn.commit()
+        return cur.rowcount > 0
 
     # --- channels ---
     def add_channels(self, sid: str, channels: list[dict[str, Any]]) -> None:
@@ -107,29 +145,36 @@ class DB:
         self._conn.commit()
         return int(cur.lastrowid)
 
-    def latest_run(self, sid: str) -> Optional[dict[str, Any]]:
+    def latest_run(self, sid: str, trusted: Optional[bool] = None) -> Optional[dict[str, Any]]:
+        """Newest result; optionally only trusted, or only legacy, ones."""
+        cond = {None: "", True: f" AND {_IS_TRUSTED}", False: f" AND NOT ({_IS_TRUSTED})"}[trusted]
         r = self._conn.execute(
-            "SELECT * FROM runs WHERE source_id=? ORDER BY created_at DESC LIMIT 1",
+            f"SELECT * FROM runs WHERE source_id=?{cond} ORDER BY created_at DESC, id DESC LIMIT 1",
             (sid,)).fetchone()
         if not r:
             return None
         d = dict(r)
-        d["result"] = json.loads(d.pop("result_json") or "{}")
+        try:
+            d["result"] = json.loads(d.pop("result_json") or "{}")
+        except json.JSONDecodeError:
+            d["result"] = {}
         return d
 
-    def list_runs(self, sid: str, limit: int = 20) -> list[dict[str, Any]]:
+    def list_runs(self, sid: str, limit: int = 200, offset: int = 0) -> list[dict[str, Any]]:
         rows = self._conn.execute(
-            "SELECT id,created_at,status,score FROM runs WHERE source_id=?"
-            " ORDER BY created_at DESC LIMIT ?", (sid, limit)).fetchall()
-        return [dict(r) for r in rows]
-
-    def all_latest_runs(self) -> list[dict[str, Any]]:
+            f"SELECT id,created_at,status,score,{_IS_TRUSTED} AS trusted FROM runs"
+            " WHERE source_id=? ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?",
+            (sid, limit, offset)).fetchall()
         out = []
-        for s in self.list_sources():
-            run = self.latest_run(s["id"])
-            if run:
-                out.append(run)
+        for r in rows:
+            d = dict(r)
+            d["trust"] = TRUSTED if d.pop("trusted") else LEGACY_UNTRUSTED
+            out.append(d)
         return out
+
+    def count_runs(self, sid: str) -> int:
+        return self._conn.execute(
+            "SELECT COUNT(*) FROM runs WHERE source_id=?", (sid,)).fetchone()[0]
 
     def close(self) -> None:
         self._conn.close()

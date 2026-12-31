@@ -110,10 +110,12 @@ def client():
     """In-process client for a paired device."""
     from fastapi.testclient import TestClient
     from app.main import app, auth
-    c = TestClient(app, base_url="http://127.0.0.1:8000")
-    r = c.post("/api/auth/login", json={"pin": auth.current_pin, "device_name": "pytest"})
-    assert r.status_code == 200
-    return c
+    # The "with" keeps one event loop for all requests. Without it each request
+    # gets its own loop, and closing that loop kills the benchmark it started.
+    with TestClient(app, base_url="http://127.0.0.1:8000") as c:
+        r = c.post("/api/auth/login", json={"pin": auth.current_pin, "device_name": "pytest"})
+        assert r.status_code == 200
+        yield c
 
 
 class LiveApp:

@@ -35,7 +35,7 @@ See [CHANGELOG.md](CHANGELOG.md) for what's new in 0.2.0.
 
 ## Result states (never fabricated)
 
-`NOT_TESTED` · `SOURCE_REACHABLE` · `STREAM_TESTED` · `EXPIRED` · `TEST_FAILED` · `INCOMPLETE`
+`NOT_TESTED` · `SOURCE_REACHABLE` · `STREAM_TESTED` · `EXPIRED` · `TEST_FAILED` · `INCOMPLETE` · `LEGACY_UNTRUSTED`
 
 ---
 
@@ -119,6 +119,12 @@ at a similar time. Eight seconds cannot show problems that appear after minutes.
 FFmpeg starts differently from a TV app, so use startup to compare sources, not
 as the exact wait on your TV. Stalls before the first keyframe are not visible.
 
+## Results from v0.2.0
+
+They are kept exactly as stored and labelled `LEGACY_UNTRUSTED`. They appear in
+the history but never in scores, rankings or "best" cards. Test the source again
+to get a trusted result. Stored results can never be edited, by design.
+
 ## API
 
 | Method | Path | Purpose |
@@ -133,8 +139,11 @@ as the exact wait on your TV. Stalls before the first keyframe are not visible.
 | GET | `/api/jobs/{id}/events` | **SSE** live event stream |
 | POST | `/api/jobs/{id}/pause\|resume\|cancel` | Control a running job |
 | GET | `/api/sources/{id}/channels` | Channels for a source |
-| GET | `/api/sources/{id}/history` | Past benchmark runs |
-| DELETE | `/api/sources/{id}` | Remove a source |
+| GET | `/api/sources/{id}/history?limit=&offset=` | Past results with their `trust` |
+| DELETE | `/api/sources/{id}` | Archive a source (results are kept) |
+| GET | `/api/archive` | Archived sources |
+| POST | `/api/archive/{id}/restore` | Restore an archived source |
+| DELETE | `/api/archive/{id}` | Delete an archived source permanently |
 | POST | `/api/inventory` | Offline masked inventory (`text` or `file`) |
 | GET | `/api/export?format=csv\|json\|pdf` | Download report |
 

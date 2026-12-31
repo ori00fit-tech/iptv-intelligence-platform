@@ -15,6 +15,7 @@ class TestStatus(str, Enum):
     STREAM_TESTED = "STREAM_TESTED"
     EXPIRED = "EXPIRED"
     TEST_FAILED = "TEST_FAILED"
+    LEGACY_UNTRUSTED = "LEGACY_UNTRUSTED"   # only v0.2.0 results exist
     INCOMPLETE = "INCOMPLETE"       # critical measurements missing -> no score
 
 
@@ -88,6 +89,8 @@ class SourceResult:
     # 2 = packet-level measurements (v0.2.1+). Results without this field come
     # from the unreliable v0.2.0 method.
     method: int = 2
+    # Set only when the source has nothing newer than a v0.2.0 result.
+    legacy: Optional[dict[str, Any]] = None
 
     def to_dict(self) -> dict[str, Any]:
         d = asdict(self)

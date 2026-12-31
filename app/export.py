@@ -20,6 +20,12 @@ from .redact import sanitize
 UNKNOWN = "UNKNOWN"
 
 
+def _trust(r: dict[str, Any]) -> str:
+    if r.get("legacy"):
+        return "LEGACY_UNTRUSTED"
+    return "NONE" if r.get("status") == "NOT_TESTED" else "TRUSTED"
+
+
 def _csv_safe(value: Any) -> Any:
     """Stop spreadsheets from running a text cell as a formula."""
     if isinstance(value, str) and value.lstrip()[:1] in ("=", "+", "-", "@"):
@@ -39,7 +45,7 @@ def to_csv(results: list[dict[str, Any]]) -> str:
               "channels_tested", "channels_ok", "avg_startup_s",
               "avg_bitrate_kbps", "avg_resolution_p", "avg_connect_s",
               "avg_rebuffer_pct", "avg_interruptions", "avg_playback_errors",
-              "reachable_ratio", "play_success_ratio"]
+              "reachable_ratio", "play_success_ratio", "trust", "legacy_score"]
     w = csv.DictWriter(buf, fieldnames=fields, extrasaction="ignore")
     w.writeheader()
     for i, r in enumerate(results, 1):
@@ -49,7 +55,8 @@ def to_csv(results: list[dict[str, Any]]) -> str:
             "score": r.get("score"), "channels_total": r.get("channels_total"),
             "channels_tested": r.get("channels_tested"),
             "channels_ok": r.get("channels_ok"),
-            **{k: UNKNOWN if m.get(k) is None else m[k] for k in fields[7:]},
+            **{k: UNKNOWN if m.get(k) is None else m[k] for k in fields[7:-2]},
+            "trust": _trust(r), "legacy_score": (r.get("legacy") or {}).get("score"),
         })
     return buf.getvalue()
 

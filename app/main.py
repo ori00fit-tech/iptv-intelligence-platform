@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Optional
 
-from fastapi import Body, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import Body, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -223,15 +223,41 @@ async def api_job_control(job_id: str, action: str) -> dict:
 
 
 @app.get("/api/sources/{sid}/history")
-async def api_history(sid: str) -> dict:
+async def api_history(sid: str, limit: int = Query(200, ge=1, le=1000),
+                      offset: int = Query(0, ge=0)) -> dict:
     if not db.get_source(sid):
         raise HTTPException(404, "source not found")
-    return {"runs": db.list_runs(sid)}
+    return {"runs": db.list_runs(sid, limit, offset), "total": db.count_runs(sid)}
 
 
 @app.delete("/api/sources/{sid}")
 async def api_delete(sid: str) -> dict:
-    db.delete_source(sid)
+    """Archive: hides the source and keeps its results. Nothing is deleted."""
+    if not db.get_source(sid):
+        raise HTTPException(404, "source not found")
+    db.archive_source(sid)
+    return {"archived": sid}
+
+
+@app.get("/api/archive")
+async def api_archive() -> dict:
+    return sanitize({"sources": [
+        {"source_id": s["id"], "label": s["label"], "created_at": s["created_at"],
+         "runs": db.count_runs(s["id"])} for s in db.list_sources(archived=True)]})
+
+
+@app.post("/api/archive/{sid}/restore")
+async def api_restore(sid: str) -> dict:
+    if not db.restore_source(sid):
+        raise HTTPException(404, "archived source not found")
+    return {"restored": sid}
+
+
+@app.delete("/api/archive/{sid}")
+async def api_delete_permanently(sid: str) -> dict:
+    """Irreversible. Works only on a source that was archived first."""
+    if not db.delete_archived_source(sid):
+        raise HTTPException(404, "archived source not found")
     return {"deleted": sid}
 
 

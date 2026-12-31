@@ -68,7 +68,7 @@ def channels_for(db: DB, sid: str) -> list[Channel]:
 def build_and_store_result(db: DB, cfg: Config, sid: str,
                            probes: list[ProbeResult]) -> dict[str, Any]:
     """Score a set of probes for a source and persist the run."""
-    src = db.get_source(sid)
+    src = db.get_source(sid, include_archived=True)   # archived while running: keep it
     if not src:
         raise KeyError(f"source {sid} not found")
     meta = json.loads(src["meta_json"]) if src.get("meta_json") else {}
@@ -98,19 +98,15 @@ async def run_benchmark(db: DB, cfg: Config, sid: str,
 
 def dashboard_data(db: DB) -> dict[str, Any]:
     sources = db.list_sources()
-    runs = {r["source_id"]: r for r in db.all_latest_runs()}
     results: list[dict[str, Any]] = []
     for s in sources:
-        run = runs.get(s["id"])
-        if run and run.get("result"):
+        run = db.latest_run(s["id"], trusted=True)
+        if run:
             res = run["result"]
             res["source_id"] = s["id"]
             results.append(res)
         else:
-            results.append(SourceResult(
-                source_id=s["id"], label=s["label"],
-                channels_total=s["channels_total"],
-                status=TestStatus.NOT_TESTED).to_dict())
+            results.append(_untrusted_result(s, db.latest_run(s["id"], trusted=False)))
 
     ranked = _rank_dicts(results)
 
@@ -131,6 +127,7 @@ def dashboard_data(db: DB) -> dict[str, Any]:
         "sources_scored": len(scored),
         "sources_incomplete": len([r for r in ranked
                                    if r.get("status") == "INCOMPLETE"]),
+        "sources_legacy": len([r for r in ranked if r.get("legacy")]),
         "channels_total": sum(s["channels_total"] for s in sources),
         "best_overall": best_overall,
         "fastest_startup": _best(["metrics", "avg_startup_s"], reverse=False),
@@ -141,6 +138,22 @@ def dashboard_data(db: DB) -> dict[str, Any]:
         "best_movies_series": _best_by_category(scored, ("Movies", "Series")),
     }
     return sanitize({"summary": summary, "sources": ranked})
+
+
+def _untrusted_result(src: dict[str, Any], old: Optional[dict[str, Any]]) -> dict[str, Any]:
+    """A source without a trusted result. Old numbers are shown apart, exactly
+    as stored, and never feed the score, the ranking or the 'best' cards."""
+    res = SourceResult(source_id=src["id"], label=src["label"],
+                       channels_total=src["channels_total"])
+    if old:
+        res.status = TestStatus.LEGACY_UNTRUSTED
+        res.method = 0
+        res.legacy = {"trust": TestStatus.LEGACY_UNTRUSTED.value,
+                      "created_at": old["created_at"], "status": old["status"],
+                      "score": old["score"], "metrics": old["result"].get("metrics") or {}}
+        res.notes.append("Only v0.2.0 results exist. Their method was unreliable, "
+                         "so they are not ranked. Test again.")
+    return res.to_dict()
 
 
 def _rank_dicts(results: list[dict[str, Any]]) -> list[dict[str, Any]]:

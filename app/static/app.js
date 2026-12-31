@@ -29,6 +29,7 @@ function renderSummary(s){
   const cards=[
     ["Sources",fmt(s.sources_total),""],["Scored",fmt(s.sources_scored),"good"],
     ["Incomplete",fmt(s.sources_incomplete),""],["Channels",fmt(s.channels_total),""],
+    ...(s.sources_legacy?[["Need retest",fmt(s.sources_legacy),""]]:[]),
     ["Best overall",fmt(s.best_overall),"accent"],
     ["Fastest startup",fmt(s.fastest_startup),"accent"],
     ["Highest bitrate",fmt(s.highest_bitrate),"accent"],
@@ -54,7 +55,8 @@ function renderTable(){
   tb.innerHTML=rows.map((r,i)=>{const m=r.metrics||{};
     const score=r.score==null?"<span class='pill INCOMPLETE'>—</span>":`<span class="score">${esc(r.score)}</span>`;
     return `<tr>
-      <td>${i+1}</td><td>${esc(r.label)}${(r.notes||[]).map(n=>`<div class="muted sm note">${esc(n)}</div>`).join("")}</td>
+      <td>${i+1}</td><td>${esc(r.label)}${(r.notes||[]).map(n=>`<div class="muted sm note">${esc(n)}</div>`).join("")}${
+        r.legacy?`<div class="muted sm note">Old score: <s>${fmt(r.legacy.score)}</s></div>`:""}</td>
       <td><span class="pill ${esc(r.status)}">${esc(r.status)}</span></td>
       <td>${score}</td><td>${fmt(r.channels_ok)}/${fmt(r.channels_tested)}</td>
       <td>${metric(m.avg_connect_s)}</td><td>${metric(m.avg_startup_s)}</td>
@@ -62,24 +64,42 @@ function renderTable(){
       <td>${metric(m.avg_rebuffer_pct)}</td><td>${metric(m.avg_playback_errors)}</td>
       <td><button class="linkbtn" data-run="${esc(r.source_id)}">Test</button>
         · <button class="linkbtn" data-hist="${esc(r.source_id)}">Log</button>
-        · <button class="del" data-del="${esc(r.source_id)}">✕</button></td></tr>`;
+        · <button class="del" data-del="${esc(r.source_id)}" title="Archive" aria-label="Archive">✕</button></td></tr>`;
   }).join("")||`<tr><td colspan="12" class="muted">No sources yet — use the Import tab.</td></tr>`;
   $$("[data-run]",tb).forEach(b=>b.onclick=()=>startJob(b.dataset.run));
   $$("[data-del]",tb).forEach(b=>b.onclick=()=>delSource(b.dataset.del));
   $$("[data-hist]",tb).forEach(b=>b.onclick=()=>showHistory(b.dataset.hist));
 }
 async function load(){
-  const d=await api("/api/dashboard");STATE=d;renderSummary(d.summary);renderTable();
+  const d=await api("/api/dashboard");STATE=d;renderSummary(d.summary);renderTable();loadArchive();
 }
-async function delSource(sid){await api(`/api/sources/${sid}`,{method:"DELETE"});toast("Deleted");load();}
+async function delSource(sid){
+  if(!confirm("Archive this source? Its results are kept and you can restore it."))return;
+  await api(`/api/sources/${sid}`,{method:"DELETE"});toast("Archived");load();
+}
+async function loadArchive(){
+  const {sources}=await api("/api/archive");
+  $("#archivePanel").classList.toggle("hidden",!sources.length);
+  $("#archiveTable tbody").innerHTML=sources.map(s=>
+    `<tr><td>${esc(s.label)}</td><td>${esc(s.runs)}</td>
+     <td><button class="linkbtn" data-restore="${esc(s.source_id)}">Restore</button>
+      · <button class="del" data-purge="${esc(s.source_id)}">Delete permanently</button></td></tr>`).join("");
+  $$("[data-restore]").forEach(b=>b.onclick=async()=>{
+    await api(`/api/archive/${b.dataset.restore}/restore`,{method:"POST"});load();});
+  $$("[data-purge]").forEach(b=>b.onclick=async()=>{
+    if(!confirm("Permanently delete this source, its channels and ALL its results? This cannot be undone."))return;
+    await api(`/api/archive/${b.dataset.purge}`,{method:"DELETE"});load();});
+}
 async function showHistory(sid){
   const src=STATE.sources.find(s=>s.source_id===sid);
-  const {runs}=await api(`/api/sources/${sid}/history`);
-  $("#historyTitle").textContent="History — "+(src?src.label:sid);
+  const {runs,total}=await api(`/api/sources/${sid}/history`);
+  $("#historyTitle").textContent="History — "+(src?src.label:sid)+
+    (total>runs.length?` (latest ${runs.length} of ${total})`:` (${total})`);
   $("#histTable tbody").innerHTML=runs.map(r=>
     `<tr><td>${esc(new Date(r.created_at*1000).toLocaleString())}</td>
      <td><span class="pill ${esc(r.status)}">${esc(r.status)}</span></td>
-     <td>${fmt(r.score)}</td></tr>`).join("")
+     <td>${r.trust==="TRUSTED"?fmt(r.score)
+        :`<s class="muted">${fmt(r.score)}</s> <span class="pill LEGACY_UNTRUSTED">LEGACY_UNTRUSTED</span>`}</td></tr>`).join("")
     ||`<tr><td colspan="3" class="muted">No runs yet.</td></tr>`;
   $("#historyPanel").classList.remove("hidden");
   $("#historyPanel").scrollIntoView({behavior:"smooth"});

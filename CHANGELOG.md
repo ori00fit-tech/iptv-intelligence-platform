@@ -23,6 +23,16 @@ All notable changes to IPTV Intelligence.
 - `python-multipart` was missing, so a clean install could not start.
 - SSE viewers could miss events sent while history was being replayed.
 
+## [Unreleased] — 0.2.1 phase 3: historical data
+
+### Changed
+- v0.2.0 results are labelled `LEGACY_UNTRUSTED` and left out of rankings. The
+  stored rows are not modified; the label is derived when reading.
+- Removing a source now archives it, with confirmation. Permanent deletion is a
+  separate step on archived sources.
+- The database refuses any modification of a stored result.
+- History shows all results, not just the latest 20.
+
 ## [Unreleased] — 0.2.1 phase 2: benchmark accuracy
 
 ### Fixed
