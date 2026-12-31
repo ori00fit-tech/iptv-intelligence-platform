@@ -27,7 +27,7 @@ from .security import SecurityMiddleware, session_token
 from .selection import Selection
 from .service import (NeedsConfirmation, best_channels, best_playlist, compare_sources_across,
                       dashboard_data, import_playlist, import_source,
-                      list_channels, list_versions, run_benchmark, trend)
+                      list_channels, list_versions, quality_alerts, run_benchmark, trend)
 
 _STATIC = Path(__file__).resolve().parent / "static"
 
@@ -168,6 +168,12 @@ async def api_sources() -> dict:
 async def api_compare() -> dict:
     """Which source serves each shared channel best (names only, no addresses)."""
     return sanitize(await asyncio.to_thread(compare_sources_across, db, cfg))
+
+
+@app.get("/api/alerts")
+async def api_alerts() -> dict:
+    """Sources whose quality or availability has dropped, from run history."""
+    return sanitize(await asyncio.to_thread(quality_alerts, db, cfg))
 
 
 def _update_args(source_id: str, confirm: bool) -> dict:

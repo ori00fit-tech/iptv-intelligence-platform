@@ -23,6 +23,7 @@ from .net.safe_fetch import fetch_text
 from .redact import sanitize
 from .selection import GROUPS, Chosen, Selection, choose, in_group
 from .analysis.benchmark import benchmark_channels
+from .analysis.alerts import source_alerts
 from .analysis.channels import Measured, score_channel, score_test
 from .analysis.compare import compare_sources
 from .analysis.scoring import score_source
@@ -199,6 +200,17 @@ def compare_sources_across(db: DB, cfg: Config) -> dict[str, Any]:
                              "confidence": s["confidence"] if s else None})
         data.append({"source_id": sid, "label": src["label"], "channels": channels})
     return compare_sources(data)
+
+
+def quality_alerts(db: DB, cfg: Config) -> dict[str, Any]:
+    """Sources whose quality or availability has dropped, from run history."""
+    now = time.time()
+    out = []
+    for src in db.list_sources():
+        found = source_alerts(db.list_runs(src["id"], limit=500), now)
+        if found:
+            out.append({"source_id": src["id"], "label": src["label"], "alerts": found})
+    return {"sources": out, "count": sum(len(s["alerts"]) for s in out)}
 
 
 def list_channels(db: DB, cfg: Config, sid: str, selection: Selection, limit: Optional[int] = None,
