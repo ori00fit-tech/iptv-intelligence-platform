@@ -7,6 +7,7 @@ import time
 
 import pytest
 
+import app.analysis.probe as probe_module
 from app.analysis.benchmark import JobControl, benchmark_stream
 from app.config import BenchmarkConfig, load_config
 from app.models import Channel, TestStatus
@@ -122,7 +123,7 @@ def test_allowed_stream_works(serve, hls):
     assert any(h.endswith(".ts") for h in ok.hits)
 
 
-def test_allowed_https_stream_works(hls, tmp_path):
+def test_allowed_https_stream_works(hls, tmp_path, monkeypatch):
     subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2",
                     "-subj", "/CN=127.0.0.1", "-keyout", "k.pem", "-out", "c.pem"],
                    cwd=tmp_path, check=True, capture_output=True)
@@ -135,7 +136,17 @@ def test_allowed_https_stream_works(hls, tmp_path):
     try:
         time.sleep(0.7)
         url = f"https://127.0.0.1:{port}/s0.ts"
-        ok = probe(url, NetworkPolicy.from_config(True, [f"127.0.0.1:{port}"]))
+        policy = NetworkPolicy.from_config(True, [f"127.0.0.1:{port}"])
+        # The app leaves certificates to FFmpeg: older versions accept this
+        # self-signed one, newer ones must name it as the reason for refusing.
+        r = probe(url, policy)
+        assert r.height == 240 or (
+            r.status == TestStatus.TEST_FAILED and "certificate" in r.error.lower()), r.error
+        # With the certificate out of the way, HTTPS plays through the proxy.
+        opts = probe_module._net_opts
+        monkeypatch.setattr(probe_module, "_net_opts",
+                            lambda *a: [*opts(*a), "-tls_verify", "0"])
+        ok = probe(url, policy)
         assert ok.height == 240, ok.error
         assert probe(url).status == TestStatus.NOT_TESTED
     finally:

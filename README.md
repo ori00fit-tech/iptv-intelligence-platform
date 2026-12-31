@@ -46,6 +46,8 @@ See [CHANGELOG.md](CHANGELOG.md) for what's new in 0.2.0.
   - macOS: `brew install ffmpeg`
   - Ubuntu/Debian: `sudo apt install ffmpeg`
   - Windows: download from ffmpeg.org and add `bin` to `PATH`
+  - Recent versions refuse `https://` streams with an invalid certificate, older ones
+    (such as 6.1) play them. Compare sources with the same FFmpeg version.
 
 ## Install & run
 
