@@ -119,6 +119,18 @@
       </form>
     </div>
     <div class="panel">
+      <div class="panel-head"><h2>Add a direct stream (one URL)</h2></div>
+      <form id="streamForm" class="form">
+        <label>Import as<select name="source_id" data-sources></select></label>
+        <label data-new>Label<input name="label" placeholder="e.g. Sports channel" required /></label>
+        <label>Stream URL
+          <input name="url" placeholder="https://your-authorized-host/live/stream.m3u8" required /></label>
+        <button class="btn" type="submit">Add stream</button>
+        <p class="hint">One http/https stream you own or may test. The address is
+          contacted only when you run a test.</p>
+      </form>
+    </div>
+    <div class="panel">
       <div class="panel-head"><h2>Import M3U (paste / file)</h2></div>
       <form id="importForm" class="form">
         <label>Import as<select name="source_id" data-sources></select></label>

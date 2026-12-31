@@ -221,6 +221,26 @@ async def api_import_url(label: str = Form("", max_length=120),
     return JSONResponse(sanitize({**result, "imported_from_url": True}))
 
 
+@app.post("/api/sources/import_stream")
+async def api_import_stream(label: str = Form("", max_length=120),
+                            url: str = Form(..., max_length=4096),
+                            source_id: str = Form("", max_length=64),
+                            confirm: bool = Form(False)) -> JSONResponse:
+    """Add one direct stream URL as a source. The address is not contacted here;
+    it is tested later through the egress policy proxy like any other channel."""
+    stream = url.strip()
+    if not stream.lower().startswith(("http://", "https://")):
+        raise HTTPException(400, "Only http/https stream URLs can be added.")
+    try:
+        result = await import_source(db, cfg, label.strip() or "Untitled", "direct",
+                                     stream, **_update_args(source_id, confirm))
+    except NeedsConfirmation as e:
+        return _needs_confirmation(e)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return JSONResponse(sanitize({**result, "direct_stream": True}))
+
+
 def _require_ffmpeg() -> None:
     """Without FFmpeg every channel would be recorded as dead."""
     if ffmpeg_missing():
