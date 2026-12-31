@@ -91,9 +91,10 @@ def test_phone(live, serve, hls):
     assert out.returncode == 0, out.stderr
     res = json.loads(out.stdout)
     assert res["resumed"] >= 1 and res["replayed"] == 3      # reopened, nothing shown twice
-    assert res["cutLive"] == res["cutDetails"] == res["cutDash"] == res["cutCompare"] == []
+    assert res["cutLive"] == res["cutDetails"] == res["cutDash"] == res["cutCompare"] == res["cutHist"] == []
     assert "Monitoring" in res["monitor"]       # health status is on the dashboard
     assert "Best source for each channel" in res["best"]
+    assert "availability" in res["summary"]     # history digest is shown
     assert "no longer exists" in res["details"] and "240p" in res["details"]
     assert "Is it still running" in res["offline"]
     assert res["version"] == "v" + __version__ and res["errors"] == []

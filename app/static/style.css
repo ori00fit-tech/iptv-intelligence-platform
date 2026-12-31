@@ -197,3 +197,8 @@ tbody tr:hover{background:#0f1726}
 .al.warn{color:var(--warn);border-left-color:var(--warn)}
 .al.info{color:var(--muted)}
 .monitor{margin:6px 0 2px}
+
+/* History: source summary digest */
+.summarybox{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:baseline;
+  margin-bottom:10px;font-size:14px}
+.summarybox b{font-weight:700}

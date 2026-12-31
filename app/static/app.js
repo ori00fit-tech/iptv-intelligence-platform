@@ -151,15 +151,28 @@ async function showHistory(sid){
         :`<span class="pill LEGACY_UNTRUSTED">LEGACY_UNTRUSTED</span>`}</td>
      <td>${r.trust==="TRUSTED"?fmt(r.score):`<s class="muted">${fmt(r.score)}</s>`}</td></tr>`).join("")
     ||`<tr><td colspan="3" class="muted">No runs yet.</td></tr>`;
-  $("#runDetail").classList.add("hidden");$("#srcTrend").innerHTML="";
+  $("#runDetail").classList.add("hidden");$("#srcTrend").innerHTML="";$("#srcSummary").innerHTML="";
   api(`/api/sources/${sid}/trend`).then(d=>{
     if($("#histTable").dataset.sid===sid&&d.tests_total)$("#srcTrend").innerHTML=trendHtml(d);});
+  api(`/api/sources/${sid}/summary`).then(s=>{
+    if($("#histTable").dataset.sid===sid&&s.runs)$("#srcSummary").innerHTML=summaryHtml(s);}).catch(()=>{});
   $("#histTable").dataset.sid=sid;
   $$("#histTable [data-rid]").forEach(b=>b.onclick=()=>showRun(sid,b.dataset.rid));
   $("#historyPanel").classList.remove("hidden");
   $("#historyPanel").scrollIntoView({behavior:"smooth"});
 }
 const DAYPART={night:"Night 0–6",morning:"Morning 6–12",afternoon:"Afternoon 12–18",evening:"Evening 18–24"};
+function summaryHtml(s){
+  const sc=s.score||{};
+  const avail=s.availability==null?"—":Math.round(s.availability*100)+"%";
+  const t=s.trend,dir=!t?"":t.direction>0?"▲ ":t.direction<0?"▼ ":"■ ";
+  const trend=t?` · trend ${dir}<span class="muted sm">now ${fmt(t.recent)}, was ${fmt(t.before)}</span>`:"";
+  const cell=(k,v)=>`<span><span class="muted sm">${esc(k)}</span> <b>${v}</b></span>`;
+  return `<div class="summarybox">`+
+    cell("runs",fmt(s.runs))+cell("availability",avail)+cell("latest",fmt(sc.latest))+
+    cell("best",fmt(sc.best))+cell("worst",fmt(sc.worst))+cell("avg",fmt(sc.average))+
+    `<span class="muted sm">over ${fmt(s.span_days)} days${trend}</span></div>`;
+}
 function trendHtml(d){
   const line=(c,good,bad,same,unit)=>c===null?"":`<div>${c.direction===0?"":c.direction>0===(unit==="")?"▲ ":"▼ "}<b>${
     c.direction===0?same:c.direction>0?good:bad}</b> <span class="muted sm">last 7 days ${esc(c.recent)}${unit}, before ${
@@ -507,9 +520,13 @@ function renderCompare(){
     ["Channels",s=>fmt(s.channels_total)],["Tested",s=>`${fmt(s.channels_ok)}/${fmt(s.channels_tested)}`],
     ["Connect (s)",s=>metric((s.metrics||{}).avg_connect_s)],
     ["Startup (s)",s=>metric((s.metrics||{}).avg_startup_s)],
+    ["TTFB (s)",s=>metric((s.metrics||{}).avg_ttfb_s)],
+    ["Decode delay (s)",s=>metric((s.metrics||{}).avg_decode_delay_s)],
     ["Bitrate (kbps)",s=>metric((s.metrics||{}).avg_bitrate_kbps)],
     ["Resolution (p)",s=>metric((s.metrics||{}).avg_resolution_p)],
     ["Time stalled (%)",s=>metric((s.metrics||{}).avg_rebuffer_pct)],
+    ["Worst stall (s)",s=>metric((s.metrics||{}).avg_longest_stall_s)],
+    ["Recoveries",s=>metric((s.metrics||{}).avg_recoveries)],
     ["Interruptions",s=>metric((s.metrics||{}).avg_interruptions)],
     ["Decode errors",s=>metric((s.metrics||{}).avg_playback_errors)],
     ...[["Sports score","sports"],["Movies/series score","movies_series"],["Arabic score","arabic"]]
