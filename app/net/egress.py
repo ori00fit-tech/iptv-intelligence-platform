@@ -30,6 +30,7 @@ class EgressProxy:
         self.url = ""
         self.first_request_at: Optional[float] = None   # time.monotonic()
         self.connect_s: Optional[float] = None          # first DNS + TCP connect
+        self.refusal: Optional[str] = None              # why a connection was not made
         self._server: Optional[asyncio.Server] = None
         self._tasks: set[asyncio.Task] = set()
 
@@ -84,10 +85,14 @@ class EgressProxy:
                 await upstream.drain()
                 await self._relay_one_response(r, up_r, w)
         except SSRFError:
+            self.refusal = self.refusal or (
+                "The stream leads to a private or restricted address, which this app blocks.")
             logger.warning("egress blocked a connection to a restricted destination")
             await _reply(w, b"403 Forbidden")
         except (FetchError, OSError, ValueError, asyncio.TimeoutError,
-                asyncio.IncompleteReadError, asyncio.LimitOverrunError):
+                asyncio.IncompleteReadError, asyncio.LimitOverrunError) as e:
+            if upstream is None and isinstance(e, (OSError, FetchError)):
+                self.refusal = self.refusal or _no_connection(e)
             await _reply(w, b"502 Bad Gateway")
         finally:
             for s in (upstream, w):
@@ -117,6 +122,16 @@ class EgressProxy:
             for t in (body, extra):
                 t.cancel()
             await asyncio.gather(body, extra, return_exceptions=True)
+
+
+def _no_connection(e: Exception) -> str:
+    if isinstance(e, FetchError):
+        return "The server's address could not be found (DNS)."
+    if isinstance(e, ConnectionRefusedError):
+        return "The server refuses connections. It may be offline."
+    if isinstance(e, TimeoutError):               # asyncio.TimeoutError is the same class
+        return "The server did not answer the connection."
+    return "The server could not be reached."
 
 
 async def _pipe(r: asyncio.StreamReader, w: asyncio.StreamWriter) -> None:

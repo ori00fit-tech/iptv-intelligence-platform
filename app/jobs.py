@@ -59,6 +59,9 @@ class JobManager:
     def busy(self) -> bool:
         return sum(j.status not in _FINISHED for j in self.jobs.values()) >= MAX_ACTIVE_JOBS
 
+    def active(self) -> Optional[Job]:
+        return next((j for j in self.jobs.values() if j.status not in _FINISHED), None)
+
     async def _emit(self, job: Job, event: dict) -> None:
         if event is not _END:
             event = sanitize(event)

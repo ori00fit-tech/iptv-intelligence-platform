@@ -2,60 +2,53 @@
 
 All notable changes to IPTV Intelligence.
 
-## [Unreleased] — 0.2.1 phase 1: security
+## [0.2.1] — 2026-12-31
+
+Security, trustworthy measurements and data protection. Scores are not comparable
+with those of v0.2.0.
+
+### Updating from 0.2.0
+- The existing database is encrypted at the first start, after a verified safety
+  copy. v0.2.0 cannot use it afterwards; see "Encryption and backups" in the README.
+- Every device must be paired with a PIN.
+- Old results stay in the history as `LEGACY_UNTRUSTED` and are not ranked.
+- `retries` in `config.yaml` is replaced by `repeats` and ignored.
 
 ### Security
-- Device pairing with a single-use PIN; expiring, revocable sessions.
+- Device pairing with a single-use PIN; expiring, revocable sessions. All API routes
+  except `/api/health` and login need one. `/docs` is disabled.
 - Host, Origin and Sec-Fetch-Site validation; Content-Security-Policy.
 - Every FFmpeg connection goes through a local policy-enforcing proxy, which
   covers redirects, playlist entries and DNS rebinding. Local files, other
   protocols and option injection are refused.
 - URL import connects to the address it checked, with an overall deadline.
-- Stored XSS fixed. Credentials removed from API, SSE, logs and exports.
-- Upload limit, CSV formula protection, owner-only database and log files.
-
-### Changed
-- All API routes except `/api/health` and login need a paired session.
 - Private targets need an exact `IP:port` in `config.yaml`. Non-HTTP streams are
-  reported as `NOT_TESTED`. `/docs` is disabled.
-
-### Fixed
-- `python-multipart` was missing, so a clean install could not start.
-- SSE viewers could miss events sent while history was being replayed.
-
-## [Unreleased] — 0.2.1 phase 5: automation
-
-### Added
-- GitHub Actions: tests on Python 3.11 to 3.13 (Linux) and 3.13 (Windows), a weekly
-  dependency vulnerability check, and a release ZIP that is started before upload.
-- `tools/build_zip.py` builds the same ZIP bytes from the same commit anywhere.
-
-### Fixed
-- The app did not stop while a browser was connected over HTTPS.
-
-## [Unreleased] — 0.2.1 phase 4: data protection
-
-### Added
+  reported as `NOT_TESTED`.
+- Stored XSS fixed. Credentials removed from API, SSE, logs and exports.
 - Stored stream URLs and other text containing credentials are encrypted. The key
   file lives outside the project folder. A missing or wrong key stops the app.
-- Existing databases are encrypted at the first start, after a verified safety copy.
+- Upload limit, CSV formula protection, owner-only database and log files.
+
+### Added
 - Passphrase-protected backup and restore, in the Settings tab and with
   `--backup`, `--restore` and `--decrypt-backup`.
+- Channel-by-channel details of every past result, with the reason for a failure.
+- The addresses to open on this computer and on the phone are printed at start.
+- Installation and network guides in `docs/`.
+- GitHub Actions: tests on Linux and Windows, a weekly dependency vulnerability
+  check, and a reproducible release ZIP (`tools/build_zip.py`).
 
 ### Changed
-- New dependency: `cryptography`. The Devices tab is now called Settings.
-
-## [Unreleased] — 0.2.1 phase 3: historical data
-
-### Changed
-- v0.2.0 results are labelled `LEGACY_UNTRUSTED` and left out of rankings. The
-  stored rows are not modified; the label is derived when reading.
-- Removing a source now archives it, with confirmation. Permanent deletion is a
-  separate step on archived sources.
-- The database refuses any modification of a stored result.
+- Each channel is played 3 times and spread is reported; a failed attempt counts.
+- One channel is tested at a time by default, and one benchmark at a time.
+- The sample is spread over the playlist instead of taking its first channels.
+- Cancel stops the running channel at once.
+- Removing a source archives it, with confirmation. Permanent deletion is a separate
+  step on archived sources. A stored result can no longer be modified.
 - History shows all results, not just the latest 20.
-
-## [Unreleased] — 0.2.1 phase 2: benchmark accuracy
+- Phones: sources are shown as cards, and a running benchmark reappears after the
+  page is reopened. The Settings tab holds devices and backups.
+- New dependencies: `cryptography`, `python-multipart`.
 
 ### Fixed
 - HLS bitrate was read from container metadata and could be near zero. It is now
@@ -67,15 +60,15 @@ All notable changes to IPTV Intelligence.
 - Timeouts were stored as 0 errors. Unmeasured values are now UNKNOWN.
 - A single measured channel could earn a source a high score. Scores now need
   minimum measurement coverage.
+- Without FFmpeg, every channel was recorded as dead. A benchmark now refuses to start.
 - Channels whose URLs differ only in letter case were merged.
+- `python-multipart` was missing, so a clean install could not start.
+- SSE viewers could miss events sent while history was being replayed.
 
-### Changed
-- Each channel is played 3 times and spread is reported. `retries` is replaced by
-  `repeats`; a failed attempt now counts.
-- One channel is tested at a time by default, and one benchmark at a time.
-- The sample is spread over the playlist instead of taking its first channels.
-- Cancel stops the running channel at once.
-- Scores are not comparable with those of v0.2.0.
+### Known limitations
+- Tested with FFmpeg 6.1 and 9.1 on synthetic streams, not with a real subscription.
+- `pillow`, installed by `reportlab`, has a vulnerability without a released fix
+  (CVE-2026-137940). This app does not use the affected part.
 
 ## [0.2.0] — 2026-12-30
 

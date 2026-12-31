@@ -15,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from . import __version__, backup, export
 from .auth import COOKIE_NAME, AuthManager, LockedOut
 from .config import load_config, setup_logging
+from .analysis.probe import FFMPEG_MISSING, ffmpeg_missing
 from .crypto import Cipher, VaultError, create_key, load_key
 from .database import DB, restorable_content
 from .jobs import JobManager, TooManyJobs
@@ -149,7 +150,10 @@ async def get_config() -> dict:
 
 @app.get("/api/dashboard")
 async def api_dashboard() -> dict:
-    return dashboard_data(db)
+    job = jobs.active()
+    return {**dashboard_data(db), "version": __version__,
+            "active_job": job.snapshot() if job else None,
+            "problems": [FFMPEG_MISSING] if ffmpeg_missing() else []}
 
 
 @app.get("/api/sources")
@@ -184,10 +188,17 @@ async def api_import_url(label: str = Form(..., max_length=120),
     return JSONResponse(sanitize(result))
 
 
+def _require_ffmpeg() -> None:
+    """Without FFmpeg every channel would be recorded as dead."""
+    if ffmpeg_missing():
+        raise HTTPException(503, FFMPEG_MISSING)
+
+
 @app.post("/api/sources/{sid}/benchmark")
 async def api_benchmark(sid: str,
                         sample_size: Optional[int] = Body(None, embed=True, ge=1)) -> dict:
     """Start a live benchmark job and return its id (stream via SSE)."""
+    _require_ffmpeg()
     try:
         job = jobs.start(sid, sample_size)
     except KeyError as e:
@@ -201,6 +212,7 @@ async def api_benchmark(sid: str,
 async def api_benchmark_sync(sid: str,
                              sample_size: Optional[int] = Body(None, embed=True, ge=1)) -> dict:
     """Blocking benchmark (no live progress) — handy for scripts/tests."""
+    _require_ffmpeg()
     try:
         return sanitize(await run_benchmark(db, cfg, sid, sample_size=sample_size))
     except KeyError as e:
@@ -246,6 +258,22 @@ async def api_history(sid: str, limit: int = Query(200, ge=1, le=1000),
     if not db.get_source(sid):
         raise HTTPException(404, "source not found")
     return {"runs": db.list_runs(sid, limit, offset), "total": db.count_runs(sid)}
+
+
+_CHANNEL_FIELDS = ("name", "status", "time_to_first_frame_s", "avg_bitrate_kbps", "height",
+                   "rebuffer_ratio", "error")
+
+
+@app.get("/api/sources/{sid}/history/{run_id}")
+async def api_run(sid: str, run_id: int) -> dict:
+    """One past result, channel by channel."""
+    run = db.get_run(sid, run_id) if db.get_source(sid) else None
+    if not run:
+        raise HTTPException(404, "result not found")
+    result = run.pop("result")
+    probes = [p for p in result.get("probes") or [] if isinstance(p, dict)]
+    return sanitize({**run, "notes": result.get("notes") or [],
+                     "channels": [{k: p.get(k) for k in _CHANNEL_FIELDS} for p in probes]})
 
 
 @app.delete("/api/sources/{sid}")

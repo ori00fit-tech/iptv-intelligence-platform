@@ -14,10 +14,13 @@ Stop the dashboard before using --restore.
 """
 import argparse
 import getpass
+import socket
 import sys
 from pathlib import Path
 
-from app.backup import (BackupError, decrypt_backup, encrypt_backup, write_private)
+from app import __version__
+from app.analysis.probe import FFMPEG_MISSING, ffmpeg_missing
+from app.backup import BackupError, decrypt_backup, encrypt_backup, write_private
 from app.crypto import VaultError
 
 
@@ -36,6 +39,17 @@ def _open(path: Path, device_key) -> bytes:
     head = blob[:1024]
     passphrase = getpass.getpass("Backup passphrase: ") if b'"passphrase"' in head else None
     return decrypt_backup(blob, passphrase=passphrase, device_key=device_key)
+
+
+def _lan_ip() -> str | None:
+    """This computer's address on the local network. Nothing is sent."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        try:
+            s.connect(("192.0.2.1", 9))           # reserved for documentation
+            ip = s.getsockname()[0]
+        except OSError:
+            return None
+    return None if ip.startswith(("127.", "0.")) else ip
 
 
 def main() -> None:
@@ -62,8 +76,14 @@ def main() -> None:
     else:
         import uvicorn
         scheme = "https" if cfg.ssl_certfile else "http"
-        print(f"IPTV Intelligence → {scheme}://{cfg.host}:{cfg.port}  (Ctrl+C to stop)",
-              flush=True)
+        everywhere = cfg.host in ("0.0.0.0", "::")
+        print(f"IPTV Intelligence {__version__}  (Ctrl+C to stop)")
+        print(f"  This computer: {scheme}://{'localhost' if everywhere else cfg.host}:{cfg.port}")
+        if everywhere and (ip := _lan_ip()):
+            print(f"  Same Wi-Fi:    {scheme}://{ip}:{cfg.port}")
+        if ffmpeg_missing():
+            print(f"\nWARNING: {FFMPEG_MISSING}")
+        sys.stdout.flush()
         # proxy_headers is off so a client cannot forge its address and evade the
         # PIN lockout with X-Forwarded-For.
         uvicorn.run(app, host=cfg.host, port=cfg.port, proxy_headers=False,

@@ -177,6 +177,10 @@ class LiveApp:
     def output(self) -> str:
         return "".join(self.lines)
 
+    @property
+    def pid(self) -> int:
+        return self._proc.pid
+
     def pin(self) -> str:
         return "".join(re.findall(r"PIN .*?: (\d{4}) (\d{4})", self.output)[-1])
 

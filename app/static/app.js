@@ -1,16 +1,24 @@
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
-const api = (p, o) => fetch(p, o).then(r => {
-  if (r.status === 401) location.replace("/login");
-  return r.ok ? r.json() : r.json().then(e => Promise.reject(e));
-});
+const OFFLINE = "Cannot reach the app. Is it still running on the computer, on the same Wi-Fi?";
+async function request(p, o){
+  let r;
+  try{r=await fetch(p,o);}catch{throw {detail:OFFLINE};}
+  if(r.status===401)location.replace("/login");
+  if(!r.ok)throw await r.json().catch(()=>({detail:`The app answered with error ${r.status}.`}));
+  return r;
+}
+const api = async (p, o) => (await request(p, o)).json();
+const why = e => typeof e?.detail==="string" ? e.detail : "Unexpected error. See the log on the computer.";
+// Any failed action that has no message of its own still tells the user.
+window.addEventListener("unhandledrejection",e=>{if(e.reason?.detail){e.preventDefault();toast(why(e.reason));}});
 // Every value placed into innerHTML must go through esc() (or fmt(), which uses it).
 const esc = v => String(v ?? "").replace(/[&<>"'`]/g, c => `&#${c.charCodeAt(0)};`);
 let STATE = { sources: [], summary: {} };
 let activeJob = null, es = null;
 
 function toast(m){const t=$("#toast");t.textContent=m;t.classList.add("show");
-  clearTimeout(t._t);t._t=setTimeout(()=>t.classList.remove("show"),2800);}
+  clearTimeout(t._t);t._t=setTimeout(()=>t.classList.remove("show"),Math.max(2800,m.length*75));}
 const plain = v => (v===null||v===undefined||v==="")?"—":v;
 const fmt = v => esc(plain(v));
 const metric = v => v==null ? `<span class="muted sm">UNKNOWN</span>` : esc(v);
@@ -25,18 +33,18 @@ $$(".tab").forEach(t=>t.onclick=()=>{
 });
 
 /* ---------- dashboard ---------- */
+const HEAD=$$("#ranking th").map(th=>th.textContent);
 function renderSummary(s){
   const cards=[
     ["Sources",fmt(s.sources_total),""],["Scored",fmt(s.sources_scored),"good"],
     ["Incomplete",fmt(s.sources_incomplete),""],["Channels",fmt(s.channels_total),""],
     ...(s.sources_legacy?[["Need retest",fmt(s.sources_legacy),""]]:[]),
-    ["Best overall",fmt(s.best_overall),"accent"],
-    ["Fastest startup",fmt(s.fastest_startup),"accent"],
-    ["Highest bitrate",fmt(s.highest_bitrate),"accent"],
-    ["Most stable",fmt(s.most_stable),"accent"],
-    ["Best sports",fmt(s.best_sports),""],
-    ["Best Arabic",fmt(s.best_arabic),""],
-    ["Best movies/series",fmt(s.best_movies_series),""],
+    // Only once there is a scored source to name.
+    ...[["Best overall",s.best_overall,"accent"],["Fastest startup",s.fastest_startup,"accent"],
+        ["Highest bitrate",s.highest_bitrate,"accent"],["Most stable",s.most_stable,"accent"],
+        ["Best sports",s.best_sports,""],["Best Arabic",s.best_arabic,""],
+        ["Best movies/series",s.best_movies_series,""],
+       ].filter(c=>c[1]).map(([k,v,c])=>[k,fmt(v),c]),
   ];
   $("#summaryCards").innerHTML=cards.map(([k,v,c])=>
     `<div class="card"><div class="k">${esc(k)}</div><div class="v ${esc(c)}">${v}</div></div>`).join("");
@@ -63,15 +71,24 @@ function renderTable(){
       <td>${metric(m.avg_bitrate_kbps)}</td><td>${metric(m.avg_resolution_p)}</td>
       <td>${metric(m.avg_rebuffer_pct)}</td><td>${metric(m.avg_playback_errors)}</td>
       <td><button class="linkbtn" data-run="${esc(r.source_id)}">Test</button>
-        · <button class="linkbtn" data-hist="${esc(r.source_id)}">Log</button>
+        · <button class="linkbtn" data-hist="${esc(r.source_id)}">History</button>
         · <button class="del" data-del="${esc(r.source_id)}" title="Archive" aria-label="Archive">✕</button></td></tr>`;
   }).join("")||`<tr><td colspan="12" class="muted">No sources yet — use the Import tab.</td></tr>`;
+  // On a phone each row becomes a card, so every value carries its column name.
+  if(rows.length)$$("tr",tb).forEach(tr=>[...tr.cells].forEach((td,i)=>td.dataset.label=HEAD[i]));
   $$("[data-run]",tb).forEach(b=>b.onclick=()=>startJob(b.dataset.run));
   $$("[data-del]",tb).forEach(b=>b.onclick=()=>delSource(b.dataset.del));
   $$("[data-hist]",tb).forEach(b=>b.onclick=()=>showHistory(b.dataset.hist));
 }
 async function load(){
-  const d=await api("/api/dashboard");STATE=d;renderSummary(d.summary);renderTable();loadArchive();
+  const d=await api("/api/dashboard");STATE=d;renderSummary(d.summary);renderTable();
+  $("#version").textContent="v"+d.version;
+  $("#problems").innerHTML=d.problems.map(p=>`<div class="panel problem">${esc(p)}</div>`).join("");
+  if(d.active_job&&!activeJob){
+    const s=d.sources.find(x=>x.source_id===d.active_job.source_id);
+    openLive(d.active_job.job_id,s?s.label:"");
+  }
+  await loadArchive();
 }
 async function delSource(sid){
   if(!confirm("Archive this source? Its results are kept and you can restore it."))return;
@@ -96,13 +113,32 @@ async function showHistory(sid){
   $("#historyTitle").textContent="History — "+(src?src.label:sid)+
     (total>runs.length?` (latest ${runs.length} of ${total})`:` (${total})`);
   $("#histTable tbody").innerHTML=runs.map(r=>
-    `<tr><td>${esc(new Date(r.created_at*1000).toLocaleString())}</td>
+    `<tr><td><button class="linkbtn" data-rid="${esc(r.id)}">${
+        esc(new Date(r.created_at*1000).toLocaleString())}</button></td>
      <td>${r.trust==="TRUSTED"?`<span class="pill ${esc(r.status)}">${esc(r.status)}</span>`
         :`<span class="pill LEGACY_UNTRUSTED">LEGACY_UNTRUSTED</span>`}</td>
      <td>${r.trust==="TRUSTED"?fmt(r.score):`<s class="muted">${fmt(r.score)}</s>`}</td></tr>`).join("")
     ||`<tr><td colspan="3" class="muted">No runs yet.</td></tr>`;
+  $("#runDetail").classList.add("hidden");
+  $$("#histTable [data-rid]").forEach(b=>b.onclick=()=>showRun(sid,b.dataset.rid));
   $("#historyPanel").classList.remove("hidden");
   $("#historyPanel").scrollIntoView({behavior:"smooth"});
+}
+async function showRun(sid,rid){
+  const run=await api(`/api/sources/${sid}/history/${rid}`);
+  const legacy=run.trust!=="TRUSTED";
+  const num=(v,unit)=>v==null?"UNKNOWN":esc(v)+unit;
+  $("#runDetail").innerHTML=`<h3>Channels tested · ${esc(new Date(run.created_at*1000).toLocaleString())}</h3>`+
+    (legacy?`<p class="hint warn">Measured by v0.2.0. These numbers are not reliable.</p>`:"")+
+    run.notes.map(n=>`<p class="hint">${esc(n)}</p>`).join("")+
+    (run.channels.map(c=>`<div class="chan"><div><b>${fmt(c.name)}</b>
+        <span class="pill ${legacy?"LEGACY_UNTRUSTED":esc(c.status)}">${esc(c.status)}</span></div>
+      ${c.status==="TEST_FAILED"||c.status==="NOT_TESTED"?"":`<div class="muted sm">Startup ${num(c.time_to_first_frame_s," s")} · ${num(c.avg_bitrate_kbps," kbps")} ·
+        ${num(c.height,"p")} · Stalled ${c.rebuffer_ratio==null?"UNKNOWN":(c.rebuffer_ratio*100).toFixed(1)+"%"}</div>`}
+      ${c.error?`<div class="reason">${esc(c.error)}</div>`:""}</div>`).join("")
+      ||`<p class="hint">No channel details were stored.</p>`);
+  $("#runDetail").classList.remove("hidden");
+  $("#runDetail").scrollIntoView({behavior:"smooth"});
 }
 $("#histClose").onclick=()=>$("#historyPanel").classList.add("hidden");
 
@@ -115,19 +151,27 @@ function startJob(sid){
       headers:{"Content-Type":"application/json"},
       body:JSON.stringify({sample_size:sample})})
     .then(job=>openLive(job.job_id, src?src.label:sid))
-    .catch(e=>toast("Could not start: "+(e.detail||"error")));
+    .catch(e=>toast("Could not start. "+why(e)));
 }
 function openLive(jid,label){
   activeJob=jid;
-  const p=$("#livePanel");p.classList.remove("hidden");
+  const p=$("#livePanel");clearTimeout(p._t);p.classList.remove("hidden");
   $("#liveLabel").textContent="Benchmark · "+label;
   $("#liveLog").innerHTML="";$("#liveBar").style.width="0%";
   setLiveStatus("running");$("#liveCount").textContent="0 / 0";$("#liveNow").textContent="";
   es=new EventSource(`/api/jobs/${jid}/events`);
   es.onmessage=ev=>handleEvent(JSON.parse(ev.data));
-  es.onerror=()=>{/* stream closed */};
+  // A phone that slept reconnects by itself, and the app replays from the start.
+  es.onopen=()=>{$("#liveLog").innerHTML="";};
+  es.onerror=()=>{
+    if(es&&es.readyState===EventSource.CLOSED){toast("Live progress was lost.");closeLive();}
+    else $("#liveNow").textContent="Reconnecting…";
+  };
 }
-function setLiveStatus(s){const el=$("#liveStatus");el.textContent=s;el.className="pill "+s;}
+function setLiveStatus(s){const el=$("#liveStatus");el.textContent=s;el.className="pill "+s;
+  $("#pauseBtn").classList.toggle("hidden",s!=="running");
+  $("#resumeBtn").classList.toggle("hidden",s!=="paused");
+  $("#cancelBtn").classList.toggle("hidden",s!=="running"&&s!=="paused");}
 function handleEvent(ev){
   const log=$("#liveLog");
   if(ev.type==="job_start"){$("#liveCount").textContent=`0 / ${ev.total}`;}
@@ -144,6 +188,8 @@ function handleEvent(ev){
       `${plain(r.time_to_first_frame_s&&r.time_to_first_frame_s+"s")}`+
       (r.rebuffer_ratio==null?"":` · stalled ${(r.rebuffer_ratio*100).toFixed(1)}%`)+
       (r.repeats_done?` · ${r.repeats_ok}/${r.repeats_done} plays`:"");
+    if(r.error&&!ok){const w=document.createElement("div");w.className="reason";
+      w.textContent=r.error;line.append(w);}
     log.prepend(line);
   }
   else if(ev.type==="job_paused"){setLiveStatus("paused");}
@@ -157,10 +203,10 @@ function handleEvent(ev){
 }
 function closeLive(){
   if(es){es.close();es=null;}activeJob=null;load();
-  setTimeout(()=>$("#livePanel").classList.add("hidden"),2500);
+  $("#livePanel")._t=setTimeout(()=>$("#livePanel").classList.add("hidden"),2500);
 }
 const ctrl=(a)=>{if(!activeJob)return;
-  api(`/api/jobs/${activeJob}/${a}`,{method:"POST"}).catch(e=>toast(e.detail||"error"));};
+  api(`/api/jobs/${activeJob}/${a}`,{method:"POST"}).catch(e=>toast(why(e)));};
 $("#pauseBtn").onclick=()=>ctrl("pause");
 $("#resumeBtn").onclick=()=>ctrl("resume");
 $("#cancelBtn").onclick=()=>ctrl("cancel");
@@ -173,14 +219,14 @@ $("#importForm").onsubmit=async e=>{e.preventDefault();
   try{const r=await api("/api/sources/import",{method:"POST",body:fd});
     toast(`Imported ${r.channels_total} channels (${r.duplicates_removed} dupes removed)`);
     e.target.reset();load();gotoDashboard();
-  }catch(err){toast("Import failed: "+(err.detail||"error"));}
+  }catch(err){toast("Import failed. "+why(err));}
 };
 $("#urlForm").onsubmit=async e=>{e.preventDefault();
   const fd=new FormData(e.target);
   try{const r=await api("/api/sources/import_url",{method:"POST",body:fd});
     toast(`Imported ${r.channels_total} channels from URL`);
     e.target.reset();load();gotoDashboard();
-  }catch(err){toast("URL import blocked/failed: "+(err.detail||"error"));}
+  }catch(err){toast(why(err));}
 };
 $("#invForm").onsubmit=async e=>{e.preventDefault();
   const fd=new FormData(e.target);
@@ -192,7 +238,7 @@ $("#invForm").onsubmit=async e=>{e.preventDefault();
       res.records.map(r=>`#${String(r.index).padStart(2)}  ${r.mac_masked}  `+
         `${r.expired===null?"?":r.expired?"EXPIRED":"active"}  ${r.expiry_raw||""}`).join("\n")+
       `\n\n${res.note}`;
-  }catch(err){toast("Inventory failed: "+(err.detail||"error"));}
+  }catch(err){toast(why(err));}
 };
 function gotoDashboard(){$$(".tab").find(t=>t.dataset.tab==="dashboard").click();}
 
@@ -205,7 +251,8 @@ function renderComparePicker(){
   $$("#cmpPick input").forEach(cb=>cb.onchange=renderCompare);
 }
 function renderCompare(){
-  const ids=$$("#cmpPick input:checked").map(c=>c.value).slice(0,3);
+  const ids=$$("#cmpPick input:checked").map(c=>c.value);
+  $$("#cmpPick input").forEach(c=>c.disabled=ids.length>=3&&!c.checked);
   const chosen=STATE.sources.filter(s=>ids.includes(s.source_id));
   if(chosen.length<2){$("#cmpResult").classList.add("hidden");return;}
   const rows=[
@@ -244,15 +291,14 @@ if(location.protocol!=="https:"&&!["localhost","127.0.0.1","[::1]"].includes(loc
   $("#plainHttp").classList.remove("hidden");
 async function busy(form,work){
   const b=$("button",form);b.disabled=true;
-  try{await work();}catch(e){toast(e.detail||"Failed. Is the app still running?");}
+  try{await work();}catch(e){toast(why(e));}
   finally{b.disabled=false;}
 }
 $("#backupForm").onsubmit=e=>{e.preventDefault();const f=e.target,d=new FormData(f);
   if(d.get("passphrase")!==d.get("repeat"))return toast("The passphrases do not match.");
   busy(f,async()=>{
-    const r=await fetch("/api/backup",{method:"POST",headers:{"Content-Type":"application/json"},
+    const r=await request("/api/backup",{method:"POST",headers:{"Content-Type":"application/json"},
       body:JSON.stringify({passphrase:d.get("passphrase")})});
-    if(!r.ok)throw await r.json();
     const a=document.createElement("a");a.href=URL.createObjectURL(await r.blob());
     a.download=r.headers.get("Content-Disposition").split("filename=")[1];a.click();
     setTimeout(()=>URL.revokeObjectURL(a.href),60000);f.reset();toast("Backup downloaded");

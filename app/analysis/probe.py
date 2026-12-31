@@ -19,6 +19,7 @@ from __future__ import annotations
 import asyncio
 import os
 import re
+import shutil
 import time
 from statistics import fmean, median
 from typing import Awaitable, Callable, Optional
@@ -45,6 +46,29 @@ _NETWORK = {"http", "https", "httpproxy", "tcp", "tls", "hls"}
 # With FFmpeg this busy, a stall may be this computer's fault.
 _CPU_LIMIT = 0.7
 _MAX_LINE = 1 << 20
+
+
+FFMPEG_MISSING = ("FFmpeg was not found on this computer, so nothing can be tested. "
+                  "Install it, then restart the app.")
+
+# What FFmpeg says when a stream cannot be opened, and what it means for the user.
+_REASONS = [
+    ("401 Unauthorized", "Login refused (401). The username or password is wrong or has expired."),
+    ("403 Forbidden", "Access refused (403). The subscription may have expired, be blocked, or "
+                      "allow fewer connections."),
+    ("404 Not Found", "Not found (404). The channel no longer exists at this address."),
+    ("429 Too Many", "Too many requests or connections (429)."),
+    ("4XX Client Error", "The server refused the request (4xx). Some providers do this when too "
+                         "many connections are open."),
+    ("5XX Server Error", "The server reported an internal error (5xx)."),
+    ("ertificate", "The server's HTTPS certificate is not valid."),
+    ("Invalid data found", "The server answered, but not with playable video. Expired links "
+                           "often return a web page instead."),
+]
+
+
+def explain(message: str) -> str:
+    return next((text for sign, text in _REASONS if sign in message), message)
 
 
 def _child_env(proxy_url: str) -> dict[str, str]:
@@ -194,7 +218,7 @@ async def _play(url: str, cfg: BenchmarkConfig, policy: NetworkPolicy,
                 stdin=asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
         except FileNotFoundError:
-            trial.error = "ffmpeg not found on PATH"
+            trial.error = FFMPEG_MISSING
             return trial, False
         assert proc.stdout and proc.stderr
         launched = time.monotonic()
@@ -232,7 +256,7 @@ def _evaluate(trial: Trial, cap: _Capture, cfg: BenchmarkConfig, proxy: EgressPr
                  for i, k in cap.kind.items() if k == kind and cap.packets.get(i)), None)
     if main is None:
         trial.error = (f"no media received within {cfg.timeout_seconds:g}s" if timed_out
-                       else message or "no media received")
+                       else proxy.refusal or explain(message) or "no media received")
         return
     has_video = cap.kind[main] == "video"
     for i, k in cap.kind.items():
@@ -280,6 +304,10 @@ def _evaluate(trial: Trial, cap: _Capture, cfg: BenchmarkConfig, proxy: EgressPr
     trial.complete = not has_video or cap.first_frame_at is not None
     if not trial.complete:
         trial.error = message or "no video frame could be decoded"
+
+
+def ffmpeg_missing() -> bool:
+    return shutil.which("ffmpeg") is None
 
 
 async def probe_stream(url: str, cfg: BenchmarkConfig,

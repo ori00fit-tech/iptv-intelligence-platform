@@ -9,7 +9,7 @@
 <body>
 <header class="topbar">
   <div class="brand"><span class="dot"></span> IPTV <strong>Intelligence</strong>
-    <span class="tag">v0.2 · local media-QA</span></div>
+    <span class="tag" id="version"></span></div>
   <div class="actions">
     <a class="btn ghost sm" href="/api/export?format=csv">CSV</a>
     <a class="btn ghost sm" href="/api/export?format=json">JSON</a>
@@ -48,6 +48,7 @@
 <main>
   <!-- DASHBOARD -->
   <section class="view" id="view-dashboard">
+    <div id="problems"></div>
     <div class="cards" id="summaryCards"></div>
     <div class="panel">
       <div class="panel-head">
@@ -60,9 +61,11 @@
             <option value="avg_bitrate_kbps">Bitrate</option>
             <option value="channels_total">Channels</option>
           </select>
-          <button class="btn sm" id="refreshBtn">↻</button>
+          <button class="btn sm" id="refreshBtn" aria-label="Refresh">↻</button>
         </div>
       </div>
+      <label class="sample">Channels to test per source
+        <input type="number" id="sampleSize" value="10" min="1" inputmode="numeric" /></label>
       <div class="table-wrap">
         <table id="ranking">
           <thead><tr>
@@ -78,6 +81,7 @@
         <button class="btn sm ghost" id="histClose">Close</button></div>
       <div class="table-wrap"><table id="histTable"><thead><tr>
         <th>When</th><th>Status</th><th>Score</th></tr></thead><tbody></tbody></table></div>
+      <div id="runDetail" class="hidden"></div>
     </div>
     <div class="panel hidden" id="archivePanel">
       <div class="panel-head"><h2>Archived sources</h2></div>
@@ -174,12 +178,7 @@
   </section>
 </main>
 
-<div class="sample-field">
-  <label class="inline muted sm">Sample size per run
-    <input type="number" id="sampleSize" value="10" min="1" /></label>
-</div>
-
-<div id="toast" class="toast"></div>
+<div id="toast" class="toast" role="status"></div>
 <script src="/static/app.js"></script>
 </body>
 </html>

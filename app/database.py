@@ -418,6 +418,20 @@ class DB:
             out.append(d)
         return out
 
+    def get_run(self, sid: str, run_id: int) -> Optional[dict[str, Any]]:
+        r = self._conn.execute(
+            f"SELECT *,{_IS_TRUSTED} AS trusted FROM runs WHERE id=? AND source_id=?",
+            (run_id, sid)).fetchone()
+        if not r:
+            return None
+        d = _convert(self.cipher, "runs", dict(r), seal=False)
+        d["trust"] = TRUSTED if d.pop("trusted") else LEGACY_UNTRUSTED
+        try:
+            d["result"] = json.loads(d.pop("result_json") or "{}")
+        except json.JSONDecodeError:
+            d["result"] = {}
+        return d
+
     def count_runs(self, sid: str) -> int:
         return self._conn.execute(
             "SELECT COUNT(*) FROM runs WHERE source_id=?", (sid,)).fetchone()[0]

@@ -1,4 +1,4 @@
-# IPTV Intelligence `v0.2.0`
+# IPTV Intelligence `v0.2.1`
 
 A **local-first** IPTV and streaming-quality analysis platform. It imports
 playlists you own or are authorized to test, measures real stream quality with
@@ -6,15 +6,16 @@ playlists you own or are authorized to test, measures real stream quality with
 everything in a dark web dashboard — with **live benchmark progress** — that you
 can open from your computer **and your phone** on the same network.
 
-See [CHANGELOG.md](CHANGELOG.md) for what's new in 0.2.0.
+[Installation on Windows, Linux and use from Android](docs/INSTALL.md) ·
+[Secure use on your Wi-Fi](docs/NETWORK.md) · [Changes](CHANGELOG.md)
 
 > **Scope & ethics.** This tool does **not** connect to, authenticate against,
 > or enumerate shared Stalker/portal + MAC subscription lists. It benchmarks
 > streams you own or are explicitly authorized to test. It never fabricates
 > measurements. Passwords, tokens, stream paths and MAC addresses are removed
 > from the API, dashboard, logs and reports. Imported stream URLs **are** kept
-> in the local database, encrypted, because benchmarks need them. The offline inventory feature only parses a text list
-> you already have and shows it **masked** — it performs no network access.
+> in the local database, encrypted, because benchmarks need them.
+> The offline inventory feature only parses a text list you already have and shows it **masked** — it performs no network access.
 
 ---
 
@@ -42,37 +43,33 @@ See [CHANGELOG.md](CHANGELOG.md) for what's new in 0.2.0.
 ## Requirements
 
 - **Python 3.11+**
-- **FFmpeg / FFprobe** on your `PATH`
-  - macOS: `brew install ffmpeg`
-  - Ubuntu/Debian: `sudo apt install ffmpeg`
-  - Windows: download from ffmpeg.org and add `bin` to `PATH`
-  - Recent versions refuse `https://` streams with an invalid certificate, older ones
-    (such as 6.1) play them. Compare sources with the same FFmpeg version.
+- **FFmpeg** on your `PATH`
+- A computer with Linux or Windows. macOS should work but is not tested.
+
+Recent FFmpeg versions refuse `https://` streams with an invalid certificate, older
+ones (such as 6.1) play them. Compare sources with the same FFmpeg version.
 
 ## Install & run
 
+Step-by-step instructions, including the phone and updating from v0.2.0, are in
+[docs/INSTALL.md](docs/INSTALL.md). In short:
+
 ```bash
-cd iptv-intelligence
 python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 python run.py
 ```
 
-Then open:
-
-- On this computer: **http://localhost:8000**
-- From your phone (same Wi-Fi): **http://<your-computer-LAN-IP>:8000**
-  (find it with `ipconfig` on Windows or `ip addr` / `ifconfig` on macOS/Linux)
-
-Every device, including this computer, must be paired once with the PIN printed
-in the terminal. A PIN works for one device; the next one is then printed.
+The window then shows the addresses for this computer and for your phone, and a PIN.
+Every device, including this computer, is paired once with a PIN. A PIN works for
+one device; the next one is then printed.
 
 ## Security notes
 
 - Sessions last 30 days, or 7 days without use. Revoke a device in the
   **Settings** tab, or all of them with `python run.py --revoke-all-devices`.
-- Traffic is plain HTTP unless you set `ssl_certfile` and `ssl_keyfile`. On
-  Wi-Fi you do not trust, others could capture the PIN or session cookie.
+- Traffic is plain HTTP unless you set up HTTPS ([how](docs/NETWORK.md)). On Wi-Fi
+  you do not trust, others could capture the PIN or session cookie.
 - Do not expose the port to the internet or forward it on your router.
 - Private addresses are blocked for imports and streams. To test your own LAN
   server, list its exact `IP:port` under `network` in `config.yaml`.
@@ -174,10 +171,13 @@ to get a trusted result. Stored results can never be edited, by design.
 | POST | `/api/jobs/{id}/pause\|resume\|cancel` | Control a running job |
 | GET | `/api/sources/{id}/channels` | Channels for a source |
 | GET | `/api/sources/{id}/history?limit=&offset=` | Past results with their `trust` |
+| GET | `/api/sources/{id}/history/{run}` | One past result, channel by channel |
 | DELETE | `/api/sources/{id}` | Archive a source (results are kept) |
 | GET | `/api/archive` | Archived sources |
 | POST | `/api/archive/{id}/restore` | Restore an archived source |
 | DELETE | `/api/archive/{id}` | Delete an archived source permanently |
+| POST | `/api/backup` | Encrypted backup (`passphrase`) |
+| POST | `/api/restore` | Replace all data (`file`, `passphrase`) |
 | POST | `/api/inventory` | Offline masked inventory (`text` or `file`) |
 | GET | `/api/export?format=csv\|json\|pdf` | Download report |
 
@@ -190,11 +190,18 @@ iptv-intelligence/
 │  ├─ service.py         import → categorize → benchmark → score → persist
 │  ├─ jobs.py            live benchmark job manager + SSE fan-out
 │  ├─ config.py          config load + validation + logging
-│  ├─ database.py        SQLite persistence (sources, channels, runs)
+│  ├─ database.py        SQLite persistence, encryption of stored credentials
+│  ├─ crypto.py          field encryption + key file
+│  ├─ backup.py          encrypted backups
+│  ├─ auth.py            device pairing + sessions
+│  ├─ security.py        Host/Origin checks, headers, body limits
+│  ├─ redact.py          removes credentials from every output
 │  ├─ models.py          data models + result states
 │  ├─ categorize.py      content/country/language classification
 │  ├─ export.py          CSV / JSON / PDF
 │  ├─ net/
+│  │  ├─ policy.py       which addresses may be contacted
+│  │  ├─ egress.py       local proxy that checks every FFmpeg connection
 │  │  └─ safe_fetch.py   SSRF-hardened URL fetcher
 │  ├─ parsers/
 │  │  ├─ m3u.py          playlist parser + dedup
@@ -205,7 +212,9 @@ iptv-intelligence/
 │  │  ├─ benchmark.py    async engine + JobControl (pause/resume/cancel)
 │  │  └─ scoring.py      weighted ranking + INCOMPLETE gate
 │  └─ static/            responsive dark dashboard (index.html, style.css, app.js)
+├─ docs/                 installation, network security
 ├─ tests/                pytest suite
+├─ tools/                release ZIP, dependency check
 ├─ samples/              sample.m3u (public test streams)
 ├─ config.yaml
 ├─ requirements.txt
