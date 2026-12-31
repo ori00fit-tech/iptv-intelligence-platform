@@ -2,6 +2,45 @@
 
 All notable changes to IPTV Intelligence.
 
+## [0.4.0] — 2026-12-31
+
+Compare subscriptions channel by channel, watch for drops, and keep history
+fresh. Scores and weights are unchanged, so results stay comparable with 0.3.0.
+
+### Updating from 0.3.0
+- No migration. Everything added here is read-only or off by default.
+- Periodic monitoring is **off** unless you set `monitor.enabled: true` in
+  `config.yaml`; see the new `monitor:` block there for the bounds.
+
+### Added
+- The best source for each shared channel (Compare → "Best source for each
+  channel"): which subscription serves it best, the spread between sources, and
+  which source serves the most channels best. Names only — never an address.
+  `GET /api/compare`.
+- Alerts for a source whose quality or availability has dropped, read from its
+  own run history with the same permutation test the trend view uses, so a drop
+  is reported only when it is large and unlikely to be chance. Shown on the
+  dashboard; `GET /api/alerts`.
+- Optional periodic re-benchmarking (`monitor:` in `config.yaml`, off by
+  default). A pass re-tests only stale sources, oldest first, one at a time, and
+  never while a manual benchmark runs. Its status and load limits are at
+  `GET /api/monitor`.
+- A per-source history digest — runs, availability, latest/best/worst/average
+  score, span and trend — shown when you open a source's History;
+  `GET /api/sources/{id}/summary`.
+- More benchmark detail, for display and comparison without changing any score:
+  startup split into TTFB and decode delay, and stalls broken into worst stall
+  and recoveries. These appear in the reports and the comparison table.
+- Transparency for classification: why a channel landed in its category (a
+  keyword, the group title, or the default) with a confidence level, plus a few
+  extra keywords that only shrink the "International" catch-all and never
+  reclassify a channel that already matched.
+
+### Changed
+- The dashboard surfaces alerts and monitor status, a cross-source comparison
+  and the history digest. Its section tabs now follow the WAI-ARIA tabs pattern
+  (arrow-key navigation, a visible focus ring) and honour reduced-motion.
+
 ## [0.3.0] — 2026-12-31
 
 Which version of a channel is the best one, and is it getting worse?

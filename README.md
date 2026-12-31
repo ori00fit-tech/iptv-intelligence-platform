@@ -1,4 +1,4 @@
-# IPTV Intelligence `v0.3.0`
+# IPTV Intelligence `v0.4.0`
 
 A **local-first** IPTV and streaming-quality analysis platform. It imports
 playlists you own or are authorized to test, measures real stream quality with
@@ -28,15 +28,19 @@ can open from your computer **and your phone** on the same network.
 | Import | Parses extended **M3U/M3U8** playlists (paste, file, or **URL**); deduplicates by URL |
 | Secure URL import | Fetches authorized http/https playlists with **SSRF protection** (blocks loopback/private/link-local/metadata), size + timeout caps, redirect revalidation, no credential logging |
 | Categorize | Classifies channels by **content type, country, language** (Sports, Football, Movies, Series, Documentaries, News, Kids, Arabic, Moroccan, French, English, International) |
-| Benchmark | Plays each stream several times with FFmpeg: **connection latency, time to first frame, real bitrate, resolution, stalls, interruptions, decode errors** |
+| Benchmark | Plays each stream several times with FFmpeg: **connection latency, time to first frame** (split into TTFB + decode delay), **real bitrate, resolution, stalls** (count, ratio, worst stall, recoveries)**, interruptions, decode errors** |
 | Live progress | **Real-time SSE** per-channel events with **pause / resume / cancel** and a progress bar |
 | Concurrency | **Strict concurrency limit, timeouts, repeats**; sample spread over the whole playlist |
 | Ranking | **Weighted 0–100 score**; sources without enough measurements are marked `INCOMPLETE` (no fabricated score); best overall / sports / movies-series / Arabic / fastest / most stable |
 | Channels | Test one channel, a category, favorites, a search or what was never tested; a **score with a confidence level** for each channel |
 | Versions | The HD, 4K and backup versions of a channel from all sources side by side, with **the best one and why** |
 | Over time | Better, worse, slower or faster than before, and weak hours, only when it is unlikely to be chance |
+| Cross-source | **Best source for each shared channel** — which subscription serves it best, the spread between them, and who serves the most channels best |
+| Alerts | Flags sources whose **quality or availability has dropped** from their own history, using the same permutation test (never on too little history) |
+| Monitoring | **Optional** periodic re-benchmarking (off by default), bounded so it never floods the network or crowds out a manual run |
+| History digest | Per-source summary: run count, **availability**, latest/best/worst/average score, span and trend |
 | Playlist updates | Give a source its newer playlist without losing its history |
-| Dashboard | Responsive dark UI (**desktop + phone**) with tabs, search/sort, **run history** and side-by-side **comparison** |
+| Dashboard | Responsive dark UI (**desktop + phone**), **keyboard-accessible tabs** (WAI-ARIA), with search/sort, **run history**, alerts and side-by-side **comparison** |
 | Offline inventory | Masked, network-free parsing of a portal/MAC dump (record count, duplicate portals, expiry status) |
 | Export | **CSV, JSON, PDF** reports — no secrets included. **M3U** of the best channels — **contains your credentials** |
 
@@ -209,6 +213,10 @@ to get a trusted result. Stored results can never be edited, by design.
 | PUT | `/api/sources/{id}/channels/{channel}/favorite` | Mark a favorite (`on`) |
 | PUT | `/api/sources/{id}/channels/{channel}/separate` | Take a channel out of its versions (`on`) |
 | GET | `/api/sources/{id}/trend`, `/api/sources/{id}/channels/{channel}/trend` | Changes over time |
+| GET | `/api/sources/{id}/summary` | History digest: runs, availability, latest/best/worst/average score, span, trend |
+| GET | `/api/compare` | Best source for each shared channel (names only, no addresses) |
+| GET | `/api/alerts` | Sources whose quality or availability has dropped |
+| GET | `/api/monitor` | Periodic-monitoring settings, what a pass would test now, and the load limits |
 | GET | `/api/versions?search=&show=all\|favorites\|similar` | Versions of each channel, best first |
 | PUT | `/api/versions/answer` | Whether two names are the same channel (`pair`, `same`) |
 | GET | `/api/sources/{id}/history?limit=&offset=` | Past results with their `trust` |

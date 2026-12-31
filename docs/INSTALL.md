@@ -45,7 +45,7 @@ Next time: `source .venv/bin/activate && python run.py`
 The window shows something like this:
 
 ```
-IPTV Intelligence 0.3.0  (Ctrl+C to stop)
+IPTV Intelligence 0.4.0  (Ctrl+C to stop)
   This computer: http://localhost:8000
   Same Wi-Fi:    http://192.168.1.20:8000
 

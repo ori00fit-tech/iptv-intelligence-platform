@@ -44,6 +44,17 @@ benchmark:
   playback_buffer_seconds: 2 # buffer of the simulated player used to find stalls
   user_agent: "IPTV-Intelligence/1.0 (+local media QA)"
 
+monitor:
+  # Optional periodic re-benchmarking so quality history stays fresh. Off by
+  # default. When on, a pass re-tests only sources whose last run is stale,
+  # oldest first, one at a time, and never while a manual benchmark is running,
+  # so it cannot flood the network or crowd out a run you started.
+  enabled: false
+  interval_minutes: 360        # how often a pass wakes up (minimum 1)
+  stale_hours: 24              # a source is due only if its last run is older
+  max_sources_per_pass: 3      # cap on how many sources one pass may test
+  # sample_size:               # channels per source; leave unset for the default
+
 scoring:
   # No score unless this share of the tested channels has every critical metric,
   # and at least min_channels do (or all of them, for smaller sources).
