@@ -350,3 +350,97 @@ def test_reports_say_unknown():
     from app import export
     row = export.to_csv([{"label": "a", "metrics": {"avg_startup_s": 0}}]).splitlines()[1]
     assert row.split(",")[7:9] == ["0", "UNKNOWN"]
+
+
+# --- A3.3: wider accuracy proofs (measurement engine unchanged) ---
+
+def _true_kbps(path, seconds=8.0):
+    out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "packet=size", "-of",
+                          "json", str(path)], check=True, capture_output=True, text=True).stdout
+    return sum(int(p["size"]) for p in json.loads(out)["packets"]) * 8 / seconds / 1000
+
+
+@pytest.fixture(scope="module")
+def vbr(tmp_path_factory):
+    """8 s whose bitrate swings (still scene then busy scene), one TS file."""
+    d = tmp_path_factory.mktemp("vbr")
+    subprocess.run(
+        ["ffmpeg", "-v", "error",
+         "-f", "lavfi", "-i", "color=c=black:size=640x360:rate=25:duration=4",
+         "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=25:duration=4",
+         "-filter_complex", "[0:v][1:v]concat=n=2:v=1[v]", "-map", "[v]",
+         "-c:v", "libx264", "-preset", "ultrafast", "-crf", "18", "-g", "50", "vbr.ts"],
+        cwd=d, check=True, timeout=60)
+    return d, _true_kbps(d / "vbr.ts")
+
+
+@pytest.fixture(scope="module")
+def dash(tmp_path_factory):
+    """8 s packaged as DASH (one representation, numbered segments)."""
+    d = tmp_path_factory.mktemp("dash")
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=25",
+         "-f", "lavfi", "-i", "sine", "-t", "8", "-c:v", "libx264", "-preset", "ultrafast",
+         "-g", "50", "-keyint_min", "50", "-sc_threshold", "0", "-c:a", "aac",
+         "-f", "dash", "-seg_duration", "2", "-use_template", "1", "-use_timeline", "0",
+         "out.mpd"], cwd=d, check=True, timeout=60)
+    return d, _true_kbps(d / "out.mpd")
+
+
+@pytest.fixture(scope="module")
+def multi_res(tmp_path_factory):
+    """An HLS playlist that switches 640x360 -> 854x480 at a clean
+    EXT-X-DISCONTINUITY, the way an ABR stream changes resolution."""
+    d = tmp_path_factory.mktemp("mres")
+    for name, size in (("a.ts", "640x360"), ("b.ts", "854x480")):
+        subprocess.run(
+            ["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+             f"testsrc2=size={size}:rate=25:duration=4", "-c:v", "libx264",
+             "-preset", "ultrafast", "-g", "50", name], cwd=d, check=True, timeout=60)
+    (d / "mres.m3u8").write_text(
+        "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:0\n"
+        "#EXTINF:4.0,\na.ts\n#EXT-X-DISCONTINUITY\n#EXTINF:4.0,\nb.ts\n#EXT-X-ENDLIST\n")
+    return d
+
+
+def test_variable_bitrate_is_measured_not_declared(serve, vbr):
+    folder, true_kbps = vbr
+    t = trial(serve(folder=folder).base + "/vbr.ts")
+    assert t.complete and t.error is None
+    assert t.bitrate_kbps == pytest.approx(true_kbps, rel=0.05)   # from real bytes, not a header
+
+
+def test_dash_stream_is_measured(serve, dash):
+    folder, true_kbps = dash
+    t = trial(serve(folder=folder).base + "/out.mpd")
+    assert t.complete and t.error is None
+    assert t.container and "dash" in t.container.lower()
+    assert (t.width, t.height) == (640, 360)
+    assert t.bitrate_kbps == pytest.approx(true_kbps, rel=0.06)
+
+
+def test_resolution_change_mid_stream_is_handled(serve, multi_res):
+    t = trial(serve(folder=multi_res).base + "/mres.m3u8")
+    assert t.complete and t.error is None
+    assert t.height == 360                           # the first decoded frame; documented
+    assert t.media_s > 7.0                           # measurement keeps going past the switch
+    assert t.stalls == 0 and t.interruptions == 0    # a clean switch is not a break
+    assert (t.decode_errors or 0) <= 4               # at most a brief glitch as the decoder resets
+
+
+def test_corrupted_middle_is_reported_honestly(serve, media):
+    folder, true_kbps = media
+    raw = bytearray((folder / "all.ts").read_bytes())
+    for i in range(len(raw) // 2, len(raw) // 2 + 4000):   # damage a chunk in the middle
+        raw[i] ^= 0xFF
+
+    def route(h):
+        h.send_response(200)
+        h.send_header("Content-Length", str(len(raw)))
+        h.end_headers()
+        h.wfile.write(bytes(raw))
+
+    t = trial(serve({"/bad.ts": route}).base + "/bad.ts")
+    assert t.complete                                 # video still decodes
+    assert (t.decode_errors or 0) > 0 or (t.interruptions or 0) > 0   # damage is reported
+    assert t.bitrate_kbps is None or t.bitrate_kbps > 0              # never fabricated
