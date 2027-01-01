@@ -210,3 +210,17 @@ tbody tr:hover{background:#0f1726}
   *{animation-duration:.001ms!important;transition-duration:.001ms!important}
   html{scroll-behavior:auto}
 }
+
+/* portal health check (read-only online diagnostic) */
+#healthOut{padding:12px;border:1px solid var(--line);border-radius:var(--radius);
+  background:rgba(255,255,255,.02)}
+.health-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.hreason{margin:.4rem 0}
+.hbadge{font-size:12px;font-weight:600;padding:3px 10px;border-radius:999px;
+  border:1px solid var(--line);white-space:nowrap}
+.hbadge.good{color:var(--accent2);border-color:var(--accent2)}
+.hbadge.warn{color:var(--warn);border-color:var(--warn)}
+.hbadge.bad{color:var(--bad);border-color:var(--bad)}
+.hbadge.muted{color:var(--muted)}
+.health-grid{display:flex;flex-wrap:wrap;gap:8px 22px;margin:.4rem 0}
+.health-grid>div b{margin-left:4px}

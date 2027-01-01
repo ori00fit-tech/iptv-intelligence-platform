@@ -55,6 +55,18 @@ monitor:
   max_sources_per_pass: 3      # cap on how many sources one pass may test
   # sample_size:               # channels per source; leave unset for the default
 
+online:
+  # Read-only portal health check for a URL you own or are authorized to test.
+  # OFF by default: no URL is contacted for a health check until you enable it.
+  # It reports only reachability — DNS, TLS validity, HTTP status, latency and
+  # redirects — and classifies the result (reachable / unreachable / auth
+  # required / access denied / service error / unknown). It is NOT a portal,
+  # Stalker or MAC checker: it sends no MAC, performs no login, and a success
+  # status is never treated as proof the IPTV service works.
+  enabled: false
+  timeout_seconds: 10          # overall budget for one check
+  max_redirects: 4             # each redirect hop is revalidated (SSRF-safe)
+
 scoring:
   # No score unless this share of the tested channels has every critical metric,
   # and at least min_channels do (or all of them, for smaller sources).

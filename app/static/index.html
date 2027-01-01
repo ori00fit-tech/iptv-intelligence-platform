@@ -113,6 +113,18 @@
 
   <!-- IMPORT -->
   <section class="view hidden" id="view-import" role="tabpanel" aria-labelledby="tab-import" tabindex="0">
+    <div class="panel" id="healthPanel">
+      <div class="panel-head"><h2>Portal health check (authorized URL)</h2></div>
+      <form id="healthForm" class="form">
+        <label>URL to check
+          <input name="url" placeholder="https://your-authorized-host/path" required /></label>
+        <button class="btn ghost" type="submit">Check reachability</button>
+        <p class="hint" id="healthHint">Read-only: DNS, TLS, HTTP status, latency and
+          redirects. It is not a portal / Stalker / MAC checker, it sends no login, and a
+          success status is never proof that the IPTV service works.</p>
+      </form>
+      <div id="healthOut" class="out hidden"></div>
+    </div>
     <div class="panel">
       <div class="panel-head"><h2>Import from URL (authorized)</h2></div>
       <form id="urlForm" class="form">

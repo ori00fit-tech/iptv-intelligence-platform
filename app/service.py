@@ -20,6 +20,7 @@ from .models import Channel, ProbeResult, SourceResult, TestStatus
 from .names import parse
 from .parsers.m3u import parse_m3u_text, deduplicate
 from .net.safe_fetch import fetch_text
+from .net.health import check_url
 from .redact import sanitize
 from .selection import GROUPS, Chosen, Selection, choose, in_group
 from .analysis.benchmark import benchmark_channels
@@ -94,6 +95,20 @@ async def fetch_playlist(cfg: Config, url: str) -> str:
         policy=cfg.network,
         user_agent=cfg.benchmark.user_agent,
     )
+
+
+async def portal_health(cfg: Config, url: str) -> dict[str, Any]:
+    """Read-only reachability check of one authorized URL (DNS/TLS/status/
+    latency). Uses the same SSRF policy as playlist fetching. The result is
+    already masked (redacted URL, host only); nothing is stored here."""
+    result = await asyncio.to_thread(
+        check_url,
+        url.strip(),
+        policy=cfg.network,
+        timeout=cfg.online.timeout_seconds,
+        max_redirects=cfg.online.max_redirects,
+    )
+    return result.to_dict()
 
 
 _STORED = ("id", "name", "url", "category", "country", "language", "group_title")

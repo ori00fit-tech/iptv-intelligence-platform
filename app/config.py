@@ -108,6 +108,21 @@ class MonitorConfig:
 
 
 @dataclass
+class OnlineConfig:
+    """Online portal health check. Off by default: no URL is contacted for a
+    health check until this is explicitly enabled. It is a read-only reachability
+    diagnostic (DNS, TLS, HTTP status, latency) — never a portal/Stalker/MAC
+    checker."""
+    enabled: bool = False
+    timeout_seconds: float = 10.0
+    max_redirects: int = 4
+
+    def validate(self) -> None:
+        if self.timeout_seconds <= 0 or self.max_redirects < 0:
+            raise ValueError("online needs timeout_seconds > 0 and max_redirects >= 0")
+
+
+@dataclass
 class Config:
     host: str = "0.0.0.0"
     port: int = 8000
@@ -115,6 +130,7 @@ class Config:
     benchmark: BenchmarkConfig = field(default_factory=BenchmarkConfig)
     scoring: ScoringConfig = field(default_factory=ScoringConfig)
     monitor: MonitorConfig = field(default_factory=MonitorConfig)
+    online: OnlineConfig = field(default_factory=OnlineConfig)
     log_level: str = "INFO"
     log_file: Path = _ROOT / "data" / "iptv_intelligence.log"
     mask_sensitive: bool = True
@@ -155,6 +171,7 @@ def load_config(path: str | Path | None = None) -> Config:
     privacy = raw.get("privacy", {})
     sec = raw.get("security") or {}
     mon = raw.get("monitor") or {}
+    onl = raw.get("online") or {}
     net = raw.get("network") or {}
     allow_private = net.get("allow_private_targets", False)
     if not isinstance(allow_private, bool):
@@ -199,6 +216,11 @@ def load_config(path: str | Path | None = None) -> Config:
             sample_size=(None if mon.get("sample_size") in (None, "")
                          else int(mon.get("sample_size"))),
         ),
+        online=OnlineConfig(
+            enabled=bool(onl.get("enabled", False)),
+            timeout_seconds=float(onl.get("timeout_seconds", 10)),
+            max_redirects=int(onl.get("max_redirects", 4)),
+        ),
         network=NetworkPolicy.from_config(
             allow_private, net.get("allowed_private_targets") or []),
         ssl_certfile=server.get("ssl_certfile"),
@@ -207,6 +229,7 @@ def load_config(path: str | Path | None = None) -> Config:
     cfg.scoring.validate()
     cfg.benchmark.validate()
     cfg.monitor.validate()
+    cfg.online.validate()
     cfg.db_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.log_file.parent.mkdir(parents=True, exist_ok=True)
     return cfg

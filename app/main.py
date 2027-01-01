@@ -28,7 +28,8 @@ from .security import SecurityMiddleware, session_token
 from .selection import Selection
 from .service import (NeedsConfirmation, best_channels, best_playlist, compare_sources_across,
                       dashboard_data, history_summary, import_playlist, import_source,
-                      list_channels, list_versions, quality_alerts, run_benchmark, trend)
+                      list_channels, list_versions, portal_health, quality_alerts,
+                      run_benchmark, trend)
 
 _STATIC = Path(__file__).resolve().parent / "static"
 
@@ -193,6 +194,32 @@ async def api_alerts() -> dict:
 async def api_monitor() -> dict:
     """Periodic-monitoring settings and what a pass would test right now."""
     return sanitize(monitor_status(db, cfg, jobs))
+
+
+def _require_online() -> None:
+    """Online features stay off until explicitly enabled in config.yaml."""
+    if not cfg.online.enabled:
+        raise HTTPException(503, "Online features are disabled. Set online.enabled: "
+                                 "true in config.yaml to turn on the portal health check.")
+
+
+@app.get("/api/online")
+async def api_online() -> dict:
+    """Whether the online portal health check is enabled, and its limits."""
+    return {"enabled": cfg.online.enabled,
+            "timeout_seconds": cfg.online.timeout_seconds,
+            "max_redirects": cfg.online.max_redirects}
+
+
+@app.post("/api/portal/health")
+async def api_portal_health(url: str = Form(..., max_length=4096)) -> JSONResponse:
+    """Read-only reachability check of one authorized URL (DNS/TLS/status/
+    latency). Not a portal/Stalker/MAC checker. Result is already masked."""
+    _require_online()
+    if not url.strip():
+        raise HTTPException(400, "No URL provided.")
+    result = await portal_health(cfg, url)
+    return JSONResponse(sanitize(result))
 
 
 def _update_args(source_id: str, confirm: bool) -> dict:

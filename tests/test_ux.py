@@ -80,16 +80,18 @@ def test_phone(live, serve, hls):
         time.sleep(3)
         h.send_error(503)
     srv = serve({"/gone.ts": (404, {}, b""), "/slow.ts": slow}, folder=hls)
-    app = live([f"127.0.0.1:{srv.port}"])
+    app = live([f"127.0.0.1:{srv.port}"], online=True)
     playlist = "#EXTM3U\n" + "".join(
         f"#EXTINF:-1 group-title=\"News\",{n}\n{srv.base}/{f}\n" for n, f in (
             ("Gone channel", "gone.ts"), ("Slow channel", "slow.ts"),
             ("Good channel with quite a long name HD", "s.m3u8")))
     out = subprocess.run(
         [NODE, str(Path(__file__).with_name("ux_check.js")), app.base, app.pin(), playlist,
-         str(app.pid), os.environ.get("UX_SHOTS", "")], capture_output=True, text=True, timeout=55)
+         str(app.pid), os.environ.get("UX_SHOTS", ""), f"{srv.base}/s.m3u8"],
+        capture_output=True, text=True, timeout=55)
     assert out.returncode == 0, out.stderr
     res = json.loads(out.stdout)
+    assert "Reachable" in res["health"] and res["cutImport"] == []   # portal health, no overflow
     assert res["resumed"] >= 1 and res["replayed"] == 3      # reopened, nothing shown twice
     assert res["cutLive"] == res["cutDetails"] == res["cutDash"] == res["cutCompare"] == res["cutHist"] == []
     assert "Monitoring" in res["monitor"]       # health status is on the dashboard

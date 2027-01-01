@@ -27,13 +27,14 @@ def pytest_sessionfinish(session):
 
 
 def write_config(folder: Path, port: int = 8000, allow: list[str] | None = None,
-                 server: dict | None = None) -> Path:
+                 server: dict | None = None, online: bool = False) -> Path:
     raw = yaml.safe_load((ROOT / "config.yaml").read_text(encoding="utf-8"))
     raw["server"].update(host="127.0.0.1", port=port, **(server or {}))
     raw["database"]["path"] = str(folder / "test.db")
     raw["logging"]["file"] = str(folder / "test.log")
     raw["benchmark"].update(sample_seconds=2, timeout_seconds=8, repeats=1)
     raw["security"]["key_file"] = str(folder / "keys" / "secret.key")
+    raw.setdefault("online", {})["enabled"] = bool(online)
     raw["network"] = {"allow_private_targets": bool(allow),
                       "allowed_private_targets": allow or []}
     path = folder / "config.yaml"
@@ -147,14 +148,16 @@ def client():
 
 class LiveApp:
     """The real application, started with run.py in its own process."""
-    def __init__(self, folder: Path, allow: list[str], server: dict | None = None):
+    def __init__(self, folder: Path, allow: list[str], server: dict | None = None,
+                 online: bool = False):
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             self.port = s.getsockname()[1]
         self.folder = folder
         self.base = f"{'https' if server else 'http'}://127.0.0.1:{self.port}"
         env = {**os.environ, "PYTHONIOENCODING": "utf-8",
-               "IPTV_INTELLIGENCE_CONFIG": str(write_config(folder, self.port, allow, server))}
+               "IPTV_INTELLIGENCE_CONFIG":
+                   str(write_config(folder, self.port, allow, server, online))}
         self.lines: list[str] = []
         self._proc = subprocess.Popen(
             [sys.executable, str(ROOT / "run.py")], cwd=folder, env=env, text=True,
@@ -201,8 +204,8 @@ class LiveApp:
 def live(tmp_path):
     apps = []
 
-    def start(allow=(), server=None):
-        apps.append(LiveApp(tmp_path, list(allow), server))
+    def start(allow=(), server=None, online=False):
+        apps.append(LiveApp(tmp_path, list(allow), server, online))
         return apps[-1]
     yield start
     for a in apps:

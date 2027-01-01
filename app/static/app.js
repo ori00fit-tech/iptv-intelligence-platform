@@ -127,6 +127,7 @@ async function load(){
   $("#version").textContent="v"+d.version;
   $("#problems").innerHTML=d.problems.map(p=>`<div class="panel problem">${esc(p)}</div>`).join("");
   loadHealth();
+  loadOnline();
   if(d.active_job&&!activeJob){
     const s=d.sources.find(x=>x.source_id===d.active_job.source_id);
     openLive(d.active_job.job_id,(s?s.label:"")+(d.active_job.about?" · "+d.active_job.about:""));
@@ -485,6 +486,52 @@ $("#invForm").onsubmit=async e=>{e.preventDefault();
       `\n\n${res.note}`;
   }catch(err){toast(why(err));}
 };
+
+/* ---------- portal health check (online, read-only) ---------- */
+const HEALTH_LABEL={reachable:"Reachable",auth_required:"Auth required",
+  access_denied:"Access denied",service_error:"Service error",
+  unreachable:"Unreachable",unknown:"Unknown"};
+const HEALTH_SEV={reachable:"good",auth_required:"warn",access_denied:"warn",
+  service_error:"bad",unreachable:"bad",unknown:"muted"};
+function renderHealth(d){
+  const out=$("#healthOut");out.classList.remove("hidden");
+  const row=(k,v)=>v==null||v===""?"":
+    `<div><span class="muted sm">${esc(k)}</span> <b>${esc(v)}</b></div>`;
+  const tls=d.tls_ok==null?"":(d.tls_ok?"valid":"FAILED"+(d.tls_error?` (${d.tls_error})`:""));
+  out.innerHTML=
+    `<div class="health-head"><span class="hbadge ${esc(HEALTH_SEV[d.classification]||"muted")}">`+
+      `${esc(HEALTH_LABEL[d.classification]||d.classification)}</span>`+
+      `<span class="muted sm">${esc(d.url)}</span></div>`+
+    `<div class="muted sm hreason">${esc(d.reason)}</div>`+
+    `<div class="health-grid">`+
+      row("HTTP status",d.http_status)+
+      row("Latency",d.latency_ms!=null?d.latency_ms+" ms":null)+
+      row("DNS",d.dns_ok?`${d.addresses} addr, ${d.dns_ms} ms`:(d.dns_ok===false?"failed":null))+
+      row("TCP",d.tcp_ms!=null?d.tcp_ms+" ms":null)+
+      row("TLS",tls)+
+    `</div>`+
+    (d.redirects&&d.redirects.length
+      ?`<div class="muted sm">Redirects: ${d.redirects.map(esc).join(" → ")}</div>`:"");
+}
+$("#healthForm").onsubmit=e=>{e.preventDefault();
+  busy(e.target,async()=>{
+    try{renderHealth(await api("/api/portal/health",{method:"POST",body:new FormData(e.target)}));}
+    catch(err){
+      const out=$("#healthOut");out.classList.remove("hidden");
+      out.innerHTML=`<div class="muted sm">${esc(why(err))}</div>`;
+    }
+  });
+};
+async function loadOnline(){
+  try{const o=await api("/api/online");
+    if(!o.enabled){
+      $("#healthHint").innerHTML='Online features are <b>disabled</b>. Set '+
+        '<code>online.enabled: true</code> in config.yaml, then restart, to use this.';
+      $("#healthForm").querySelector("button").disabled=true;
+    }
+  }catch{/* health panel stays usable; the endpoint reports the real state */}
+}
+
 function gotoDashboard(){$$(".tab").find(t=>t.dataset.tab==="dashboard").click();}
 
 /* ---------- compare: best source per channel ---------- */

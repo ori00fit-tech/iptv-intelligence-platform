@@ -1,7 +1,7 @@
 // Uses the app on a phone: failures, reopening during a benchmark, lost server.
 const {chromium, devices} = require('playwright');
 (async () => {
-  const [base, pin, playlist, appPid, shots] = process.argv.slice(2);
+  const [base, pin, playlist, appPid, shots, portalUrl] = process.argv.slice(2);
   const b = await chromium.launch();
   try {
     const p = await (await b.newContext({...devices['Pixel 7']})).newPage();
@@ -15,6 +15,13 @@ const {chromium, devices} = require('playwright');
     await p.fill('[name=pin]', pin);
     await p.click('button[type=submit]');
     await p.click('[data-tab=import]');
+    // Portal health check (read-only online diagnostic) against an authorized URL.
+    await p.fill('#healthForm [name=url]', portalUrl);
+    await p.click('#healthForm button');
+    await p.waitForSelector('#healthOut .hbadge');
+    out.health = await p.locator('#healthOut').innerText();
+    out.cutImport = await cut();
+    await shot('health');
     await p.fill('#importForm [name=label]', 'My source');
     await p.fill('#importForm [name=playlist_text]', playlist);
     await p.click('#importForm button');
