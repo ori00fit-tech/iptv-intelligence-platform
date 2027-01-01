@@ -22,12 +22,34 @@ All notable changes to IPTV Intelligence.
   **server timezone** (from TXT, JSON and CSV dumps), keeping every record
   separate and the MAC masked. Extraction is still offline only — it is not
   proof that a subscription is active, reachable, or that its channels work.
+- A **Channel Intelligence** tab. For an imported playlist it reports totals,
+  distinct names, duplicate groups, channels missing a logo or metadata, and the
+  distribution by category / group / country / language (`GET
+  /api/sources/{id}/intelligence`). Logos and `tvg-id` are now persisted on
+  import (an additive, automatic SQLite migration — no existing data is touched).
+- An opt-in, bounded **availability test** for a playlist's channels, off by
+  default (`channel_test.enabled`). Each stream is classified **Available /
+  Unavailable / Authentication required / Timeout / Unknown**. An HTTP success is
+  **never** treated as proof a channel plays: media is confirmed only when a
+  lightweight FFprobe reads real container/codec metadata (no content is
+  downloaded or retained). Low default concurrency (2), a hard cap on URLs
+  tested, a retry limit, live progress and cancellation — never continuous.
+  `POST /api/sources/{id}/availability`, SSE at `/api/avjobs/{id}/events`.
+- A **playlist comparison** (`POST /api/compare/playlists`): new / removed /
+  metadata-changed / duplicate channels between two imported lists, plus
+  availability changes when both were tested. The Channels tab exports the table
+  (metadata + availability) as **CSV or JSON with no stream URLs**, so no
+  credential can leave in a report.
 
 ### Scope
-- The health check is a generic read-only URL reachability diagnostic only. It
-  speaks no portal/Stalker protocol, sends no MAC, performs no authentication,
-  and a success status is never treated as proof the IPTV service works. Portal
-  / Stalker / MAC authentication remains out of scope.
+- The health check and the channel availability test are generic read-only URL
+  reachability diagnostics only. They speak no portal/Stalker protocol, send no
+  MAC, perform no authentication, and a success status is never treated as proof
+  the IPTV service works. Availability reuses the same SSRF protection (resolve
+  once, pin the vetted IP, revalidate every redirect hop); FFprobe runs through
+  the egress proxy so its connections are policed too. No stream is decrypted and
+  no DRM is touched. Portal / Stalker / MAC authentication, MAC generation and
+  MAC enumeration all remain out of scope.
 
 ## [0.4.0] — 2026-12-31
 

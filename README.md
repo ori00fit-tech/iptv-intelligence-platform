@@ -43,6 +43,9 @@ can open from your computer **and your phone** on the same network.
 | Dashboard | Responsive dark UI (**desktop + phone**), **keyboard-accessible tabs** (WAI-ARIA), with search/sort, **run history**, alerts and side-by-side **comparison** |
 | Offline inventory | Masked, network-free parsing of a portal/MAC dump (per-record portal, IP, country, server timezone, expiry; record count, duplicate portals/MACs, expiry status) |
 | Portal health check | **Opt-in, read-only** reachability check of a URL you authorize — DNS, TLS, HTTP status, latency and redirects, classified (reachable / auth required / access denied / service error / unreachable / unknown). Not a portal/Stalker/MAC checker; a success status is never proof the service works. Off until enabled in `config.yaml` |
+| Channel Intelligence | Per-playlist dashboard: totals, distinct names, **duplicates**, channels missing a **logo/metadata**, distribution by **category / group / country / language**; channel table with **search, filters, sort, pagination** |
+| Availability test | **Opt-in, bounded** per-channel check — **Available / Unavailable / Auth required / Timeout / Unknown**. An HTTP 200 is **never** proof of playback; media is confirmed only by a lightweight **FFprobe** metadata read (nothing downloaded or kept). Low concurrency, URL cap, retry limit, live progress, cancel. Off until enabled in `config.yaml` |
+| Playlist comparison | Diff two imported playlists — **new / removed / metadata-changed / duplicate** channels, and availability changes when both were tested |
 | Export | **CSV, JSON, PDF** reports — no secrets included. **M3U** of the best channels — **contains your credentials** |
 
 ## Result states (never fabricated)
@@ -231,6 +234,13 @@ to get a trusted result. Stored results can never be edited, by design.
 | POST | `/api/inventory` | Offline masked inventory (`text` or `file`) |
 | GET | `/api/online` | Whether the portal health check is enabled, and its limits |
 | POST | `/api/portal/health` | Read-only reachability check of one authorized `url` (disabled until `online.enabled`) |
+| POST | `/api/portal/health/batch` | Batch reachability check (`urls`, one per line) — bounded concurrency + URL cap |
+| GET | `/api/channel-test` | Whether the availability test is enabled, its limits, and if FFprobe is present |
+| GET | `/api/sources/{id}/intelligence` | Channel Intelligence: totals, duplicates, missing logo/metadata, distribution |
+| POST | `/api/sources/{id}/availability` | Start a **bounded** availability test → `job_id` (disabled until `channel_test.enabled`); `/availability/sync` blocks |
+| GET | `/api/avjobs/{id}`, `/api/avjobs/{id}/events` | Availability job snapshot / **SSE** progress |
+| POST | `/api/avjobs/{id}/cancel` | Cancel a running availability test |
+| POST | `/api/compare/playlists` | Diff two imported playlists (`a`, `b`) — names/metadata only, no addresses |
 | GET | `/api/export?format=csv\|json\|pdf` | Download report |
 | GET | `/api/export/playlist?favorites=&min_score=` | How many channels the playlist would hold |
 | POST | `/api/export/playlist` | M3U **with credentials** (`confirm: true`, `favorites`, `min_score`) |
@@ -243,6 +253,7 @@ iptv-intelligence/
 │  ├─ main.py            FastAPI app + routes
 │  ├─ service.py         import → categorize → benchmark → score → persist
 │  ├─ jobs.py            live benchmark job manager + SSE fan-out
+│  ├─ avjobs.py          availability-test job manager + SSE fan-out
 │  ├─ config.py          config load + validation + logging
 │  ├─ database.py        SQLite persistence, encryption of stored credentials
 │  ├─ crypto.py          field encryption + key file
@@ -270,6 +281,8 @@ iptv-intelligence/
 │  │  ├─ benchmark.py    async engine + JobControl (pause/resume/cancel)
 │  │  ├─ scoring.py      weighted ranking + INCOMPLETE gate
 │  │  ├─ channels.py     score and confidence of one channel
+│  │  ├─ availability.py read-only stream availability (HTTP + FFprobe metadata)
+│  │  ├─ intelligence.py per-playlist stats + two-playlist comparison
 │  │  └─ trends.py       changes over time
 │  └─ static/            responsive dark dashboard (index.html, style.css, app.js)
 ├─ docs/                 installation, network security

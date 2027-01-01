@@ -39,8 +39,10 @@ from ..net.safe_fetch import parse_http_url
 from ..redact import redact_text, redact_url, sanitize
 
 _USER_AGENT = "IPTV-Intelligence/1.0 (+local channel availability check)"
-# FFprobe must never open local files, pipes or raw sockets for a playlist.
-_PROTOCOLS = "http,https,httpproxy,tcp,tls,crypto"
+# FFprobe must never open local files, pipes or raw sockets for a playlist, and
+# deliberately omits ``crypto``: we do not decrypt streams. An encrypted stream
+# we cannot read stays UNKNOWN rather than being decrypted to confirm it.
+_PROTOCOLS = "http,https,httpproxy,tcp,tls"
 _MAX_OUTPUT = 1 << 20          # cap ffprobe's JSON output; metadata is tiny
 
 
