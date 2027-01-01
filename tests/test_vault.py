@@ -40,6 +40,15 @@ def content(path):
     return out
 
 
+def channels_unchanged(after_rows, before_rows):
+    """logo and tvg_id were added to channels after v0.2.0; on upgrade of older
+    data they are NULL, so strip the two new trailing columns before comparing
+    that every original value is unchanged."""
+    got = [tuple(r.values()) for r in after_rows]
+    assert all(g[-2:] == (None, None) for g in got)       # new columns stay empty
+    return [g[:-2] for g in got] == before_rows
+
+
 def plain(db):
     return restorable_content(db.snapshot())
 
@@ -73,7 +82,10 @@ def test_upgrade_encrypts_everything_and_changes_no_value(old):
     assert leaks(old.parent) == []                # also while the app is running
     after = plain(db)
     for t, rows in before.items():
-        assert [tuple(r.values()) for r in after[t]] == rows, t
+        if t == "channels":
+            assert channels_unchanged(after[t], rows), t
+        else:
+            assert [tuple(r.values()) for r in after[t]] == rows, t
     assert db.get_channels("s")[5]["url"] == URL
     src = {s["source_id"]: s for s in dashboard_data(db)["sources"]}["s"]
     assert (src["status"], src["legacy"]["score"]) == ("LEGACY_UNTRUSTED", 99.0)
@@ -85,7 +97,10 @@ def test_upgrade_encrypts_everything_and_changes_no_value(old):
     copy, = (old.parent / "backups").iterdir()
     kept = restorable_content(decrypt_backup(copy.read_bytes(), device_key=CIPHER))
     for t, rows in before.items():
-        assert [tuple(r.values()) for r in kept[t]] == rows, t
+        if t == "channels":
+            assert channels_unchanged(kept[t], rows), t
+        else:
+            assert [tuple(r.values()) for r in kept[t]] == rows, t
     # A second start converts nothing and makes no further copy.
     raw = content(old)
     DB(old, CIPHER).close()
@@ -167,7 +182,7 @@ def test_text_that_imitates_encrypted_data_is_harmless(tmp_path):
     db.close()
     db = DB(tmp_path / "v.db", CIPHER)
     assert {s["label"] for s in db.list_sources()} == {"enc:v1:AAAA", "enc:v1:BBBB"}
-    assert [tuple(r.values()) for r in plain(db)["channels"]] == before["channels"]
+    assert channels_unchanged(plain(db)["channels"], before["channels"])
     assert [tuple(r.values()) for r in plain(db)["runs"]] == before["runs"]
 
 

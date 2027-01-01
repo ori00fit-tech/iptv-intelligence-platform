@@ -37,8 +37,14 @@ NEW = {**OLD, "label": "New", "score": 40.0, "method": 2, "subscores": {"stabili
 
 def digest(path):
     c = sqlite3.connect(path)
-    out = {t: hashlib.sha256(repr(c.execute(f"SELECT * FROM {t} ORDER BY id").fetchall()).encode()
-                             ).hexdigest() for t in ("sources", "channels", "runs")}
+    # logo and tvg_id were added to channels after v0.2.0; they are additive and
+    # NULL on upgrade, so digest the original columns to prove old rows are unchanged.
+    sql = {"sources": "SELECT * FROM sources ORDER BY id",
+           "channels": "SELECT id,source_id,name,url,category,country,language,"
+                       "group_title FROM channels ORDER BY id",
+           "runs": "SELECT * FROM runs ORDER BY id"}
+    out = {t: hashlib.sha256(repr(c.execute(q).fetchall()).encode()).hexdigest()
+           for t, q in sql.items()}
     c.close()
     return out
 

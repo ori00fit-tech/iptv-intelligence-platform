@@ -28,9 +28,10 @@ from .redact import install_log_redaction, sanitize
 from .security import SecurityMiddleware, session_token
 from .selection import Selection
 from .service import (NeedsConfirmation, availability_run, best_channels, best_playlist,
-                      compare_sources_across, dashboard_data, history_summary, import_playlist,
-                      import_source, list_channels, list_versions, portal_health,
-                      portal_health_batch, quality_alerts, run_benchmark, trend)
+                      channel_intelligence_for, compare_playlists_for, compare_sources_across,
+                      dashboard_data, history_summary, import_playlist, import_source,
+                      list_channels, list_versions, portal_health, portal_health_batch,
+                      quality_alerts, run_benchmark, trend)
 from .analysis.availability import ffprobe_available
 
 _STATIC = Path(__file__).resolve().parent / "static"
@@ -308,6 +309,28 @@ async def api_avjob_cancel(job_id: str) -> dict:
     if not avjobs.cancel(job_id):
         raise HTTPException(409, "cannot cancel job in its current state")
     return {"job_id": job_id, "action": "cancel", "ok": True}
+
+
+@app.get("/api/sources/{sid}/intelligence")
+async def api_intelligence(sid: str) -> dict:
+    """Static, network-free Channel Intelligence for one source."""
+    try:
+        return sanitize(channel_intelligence_for(db, sid))
+    except KeyError as e:
+        raise HTTPException(404, str(e))
+
+
+@app.post("/api/compare/playlists")
+async def api_compare_playlists(
+    a: str = Body(..., max_length=64), b: str = Body(..., max_length=64),
+    avail_a: Optional[dict[int, str]] = Body(None),
+    avail_b: Optional[dict[int, str]] = Body(None)) -> dict:
+    """Compare two imported playlists (new / removed / changed / duplicates, and
+    availability changes when availability maps are supplied). Network-free."""
+    try:
+        return sanitize(compare_playlists_for(db, a, b, avail_a=avail_a, avail_b=avail_b))
+    except KeyError as e:
+        raise HTTPException(404, str(e))
 
 
 def _update_args(source_id: str, confirm: bool) -> dict:

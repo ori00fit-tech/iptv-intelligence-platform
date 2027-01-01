@@ -33,7 +33,7 @@ CREATE TABLE IF NOT EXISTS channels (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     source_id TEXT NOT NULL,
     name TEXT, url TEXT, category TEXT, country TEXT, language TEXT,
-    group_title TEXT,
+    group_title TEXT, logo TEXT, tvg_id TEXT,
     FOREIGN KEY(source_id) REFERENCES sources(id) ON DELETE CASCADE
 );
 CREATE TABLE IF NOT EXISTS runs (
@@ -112,7 +112,7 @@ BEGIN SELECT RAISE(ABORT, 'benchmark results cannot be modified'); END
 _CONTENT = {
     "sources": ("id", "label", "kind", "created_at", "channels_total", "meta_json"),
     "channels": ("id", "source_id", "name", "url", "category", "country", "language",
-                 "group_title"),
+                 "group_title", "logo", "tvg_id"),
     "runs": ("id", "source_id", "created_at", "status", "score", "result_json"),
     "archived_sources": ("source_id", "archived_at"),
     "removed_channels": ("channel_id", "removed_at"),
@@ -138,7 +138,7 @@ def _convert(cipher: Cipher, table: str, row: dict[str, Any], *, seal: bool) -> 
         elif (table, col) == ("runs", "result_json"):
             out[col] = cipher.seal_result(value, ctx) if seal else cipher.open_result(value, ctx)
         elif col in ("label", "meta_json", "name", "category", "country", "language",
-                     "group_title"):
+                     "group_title", "logo", "tvg_id"):
             out[col] = cipher.seal_if_sensitive(value, ctx) if seal else cipher.open(value, ctx)
     return out
 
@@ -221,6 +221,17 @@ class DB:
             self._conn.close()
             raise
 
+    def _add_new_columns(self) -> None:
+        """Add columns that `CREATE TABLE IF NOT EXISTS` cannot add to a database
+        made by an older version. Only the channels logo/tvg_id text columns need
+        this; existing rows get NULL, which the parser fills on the next import.
+        Called inside the encryption transaction so a failed upgrade rolls it back
+        too, and the live schema matches the snapshot schema; the caller commits."""
+        have = {r[1] for r in self._conn.execute("PRAGMA table_info(channels)")}
+        for col in ("logo", "tvg_id"):
+            if col not in have:
+                self._conn.execute(f"ALTER TABLE channels ADD COLUMN {col} TEXT")
+
     @staticmethod
     def needs_existing_key(path: str | Path) -> bool:
         """True if this database already holds data under some key."""
@@ -292,6 +303,10 @@ class DB:
         conn = self._conn
         conn.execute("BEGIN IMMEDIATE")           # no other process can write now
         try:
+            # Add new columns inside this transaction: on a failed upgrade they
+            # roll back with everything else, and meanwhile the live schema
+            # matches the snapshot schema the safety copy is verified against.
+            self._add_new_columns()
             todo = self._plaintext_rows()
             total = sum(map(len, todo.values()))
             if total:

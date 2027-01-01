@@ -23,6 +23,7 @@ from .net.safe_fetch import fetch_text
 from .net.health import check_url
 from .redact import sanitize
 from .analysis.availability import Availability, check_availability
+from .analysis.intelligence import channel_intelligence, compare_playlists
 from .selection import GROUPS, Chosen, Selection, choose, in_group
 from .analysis.benchmark import benchmark_channels
 from .analysis.alerts import source_alerts
@@ -146,7 +147,8 @@ async def portal_health_batch(cfg: Config, urls: list[str]) -> dict[str, Any]:
     return {"total": len(results), "counts": counts, "results": results}
 
 
-_STORED = ("id", "name", "url", "category", "country", "language", "group_title")
+_STORED = ("id", "name", "url", "category", "country", "language", "group_title",
+           "logo", "tvg_id")
 
 
 async def availability_run(db: DB, cfg: Config, sid: str, *,
@@ -212,6 +214,40 @@ async def availability_run(db: DB, cfg: Config, sid: str, *,
     return {"source_id": sid, "total": total, "tested": len(results),
             "counts": counts, "cancelled": cancelled,
             "results": results, "tested_at": time.time()}
+
+
+def _channel_dicts(db: DB, sid: str) -> list[dict[str, Any]]:
+    """The source's current channels as plain dicts (no URLs), for intelligence."""
+    return [{k: getattr(c, k) for k in ("id", "name", "category", "country",
+                                        "language", "tvg_id", "logo", "group_title")}
+            for c in channels_for(db, sid, urls=False)]
+
+
+def channel_intelligence_for(db: DB, sid: str) -> dict[str, Any]:
+    """Static, network-free Channel Intelligence for one source."""
+    src = db.get_source(sid)
+    if not src:
+        raise KeyError(f"source {sid} not found")
+    out = channel_intelligence(_channel_dicts(db, sid))
+    out["source"] = {"id": sid, "label": src.get("label"), "kind": src.get("kind"),
+                     "imported_at": src.get("created_at")}
+    return out
+
+
+def compare_playlists_for(db: DB, sid_a: str, sid_b: str, *,
+                          avail_a: Optional[dict[int, str]] = None,
+                          avail_b: Optional[dict[int, str]] = None) -> dict[str, Any]:
+    """Compare two imported playlists (new / removed / changed / duplicates, and
+    availability changes when availability maps are supplied)."""
+    sa, sb = db.get_source(sid_a), db.get_source(sid_b)
+    if not sa:
+        raise KeyError(f"source {sid_a} not found")
+    if not sb:
+        raise KeyError(f"source {sid_b} not found")
+    return compare_playlists(
+        _channel_dicts(db, sid_a), _channel_dicts(db, sid_b),
+        label_a=sa.get("label") or sid_a, label_b=sb.get("label") or sid_b,
+        avail_a=avail_a, avail_b=avail_b)
 
 
 def channels_for(db: DB, sid: str, include_removed: bool = False,
