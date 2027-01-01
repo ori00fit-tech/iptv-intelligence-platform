@@ -13,8 +13,15 @@ All notable changes to IPTV Intelligence.
 - It reuses the existing SSRF protection (resolve once, pin the vetted IP, block
   private / loopback / link-local / metadata; every redirect hop revalidated),
   and the result is masked — a redacted URL and host only, never a credential.
+- A **batch** portal health check (`POST /api/portal/health/batch`, one URL per
+  line) with a low, configurable concurrency and a hard cap on how many URLs a
+  batch may hold, so it stays a diagnostic and never a scanner.
 - An `online` section in `config.yaml`, **off by default**: no URL is contacted
   for a health check until it is explicitly enabled.
+- The offline inventory parser now also extracts each record's **country** and
+  **server timezone** (from TXT, JSON and CSV dumps), keeping every record
+  separate and the MAC masked. Extraction is still offline only — it is not
+  proof that a subscription is active, reachable, or that its channels work.
 
 ### Scope
 - The health check is a generic read-only URL reachability diagnostic only. It

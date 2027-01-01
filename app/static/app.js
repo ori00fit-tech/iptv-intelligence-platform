@@ -478,11 +478,15 @@ $("#invForm").onsubmit=async e=>{e.preventDefault();
   const fd=new FormData(e.target);
   try{const res=await api("/api/inventory",{method:"POST",body:fd});
     const out=$("#invOut");out.classList.remove("hidden");
+    const geo=[res.countries?.length?`Countries: ${res.countries.join(", ")}`:"",
+               res.timezones?.length?`Timezones: ${res.timezones.join(", ")}`:""]
+              .filter(Boolean).join("  ·  ");
     out.textContent=`Records: ${res.total_records}  ·  Distinct portals: ${res.distinct_portals}`+
       ` (single: ${res.single_portal})\nActive: ${res.active}  ·  Expired: ${res.expired}`+
-      `  ·  Unknown: ${res.expiry_unknown}\n\n`+
+      `  ·  Unknown: ${res.expiry_unknown}`+(geo?`\n${geo}`:"")+`\n\n`+
       res.records.map(r=>`#${String(r.index).padStart(2)}  ${r.mac_masked}  `+
-        `${r.expired===null?"?":r.expired?"EXPIRED":"active"}  ${r.expiry_raw||""}`).join("\n")+
+        `${r.expired===null?"?":r.expired?"EXPIRED":"active"}  ${r.expiry_raw||""}`+
+        `${r.country?`  ·  ${r.country}`:""}${r.timezone?`  ·  ${r.timezone}`:""}`).join("\n")+
       `\n\n${res.note}`;
   }catch(err){toast(why(err));}
 };

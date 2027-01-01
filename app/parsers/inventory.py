@@ -40,6 +40,13 @@ _PORTAL_RE = re.compile(r"(https?://[^\s]+)", re.IGNORECASE)
 _IP_RE = re.compile(r"\b(\d{1,3}(?:\.\d{1,3}){3})\b")
 # e.g. "Expired on : June 11, 2027, 1:37 am"
 _EXP_RE = re.compile(r"Expired on\s*[:：]?\s*(.+)$", re.IGNORECASE)
+# e.g. "Country : France" (the label is required, so a country name inside a
+# portal path or channel name is never mistaken for the record's country).
+_COUNTRY_RE = re.compile(r"country\s*[:：]?\s*([A-Za-z][A-Za-z .'\-]{1,40})", re.IGNORECASE)
+# An IANA zone ("Europe/Paris"), or a UTC/GMT offset, on a line that names a zone.
+_TZ_RE = re.compile(
+    r"(?:time\s*zone|timezone|tz)\b\s*[:：]?\s*"
+    r"([A-Za-z]+/[A-Za-z0-9_+\-]+|UTC[+\-]?\d{1,2}|GMT[+\-]?\d{1,2})", re.IGNORECASE)
 
 _DATE_FORMATS = [
     "%B %d, %Y, %I:%M %p",
@@ -58,6 +65,8 @@ _PORTAL_KEYS = ("portal", "portal_url", "url", "server", "host")
 _IP_KEYS = ("ip", "server_ip", "serverip")
 _EXP_KEYS = ("expiry", "expires", "expiration", "expired", "exp_date",
              "end_date", "expire_date", "expired on", "expires_at")
+_COUNTRY_KEYS = ("country", "country_name", "geo", "nation")
+_TZ_KEYS = ("timezone", "time_zone", "tz", "server_timezone", "zone")
 _JSON_LIST_KEYS = ("records", "data", "items", "subscriptions", "list", "accounts")
 
 
@@ -109,6 +118,8 @@ class InventoryRecord:
     expiry_iso: Optional[str]
     expired: Optional[bool]
     expires_in_days: Optional[int]
+    country: Optional[str] = None
+    timezone: Optional[str] = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -116,7 +127,8 @@ class InventoryRecord:
 
 def _build_record(index: int, portal: Optional[str], ip: Optional[str],
                   mac_raw: Optional[str], expiry_raw: Optional[str],
-                  now: datetime) -> InventoryRecord:
+                  now: datetime, country: Optional[str] = None,
+                  timezone: Optional[str] = None) -> InventoryRecord:
     dt = _parse_date(expiry_raw) if expiry_raw else None
     expired = (dt < now) if dt else None
     days = int((dt - now).total_seconds() // 86400) if dt else None
@@ -129,6 +141,8 @@ def _build_record(index: int, portal: Optional[str], ip: Optional[str],
         expiry_iso=dt.isoformat() if dt else None,
         expired=expired,
         expires_in_days=days,
+        country=(country or None),
+        timezone=(timezone or None),
     )
 
 
@@ -159,6 +173,9 @@ def _summarize(records: list[InventoryRecord], raw_macs: list[str], now: datetim
     pair_counts = Counter((r.portal, m) for r, m in zip(records, raw_macs) if m)
     duplicate_records = sum(c - 1 for c in pair_counts.values() if c > 1)
 
+    countries = sorted({r.country for r in records if r.country})
+    timezones = sorted({r.timezone for r in records if r.timezone})
+
     out = {
         "total_records": len(records),
         "distinct_portals": len(portals),
@@ -171,6 +188,8 @@ def _summarize(records: list[InventoryRecord], raw_macs: list[str], now: datetim
         "near_expiry_days": near_days,
         "duplicate_macs": duplicate_macs,
         "duplicate_records": duplicate_records,
+        "countries": countries,
+        "timezones": timezones,
         "records": [r.to_dict() for r in records],
         "note": (
             "Offline inventory only. No portal was contacted and no MAC was "
@@ -206,6 +225,9 @@ def _parse_txt(text: str, now: datetime) -> tuple[list[InventoryRecord], list[st
         elif not has_portal and mac_m and cur.get("mac"):
             flush()
 
+        country_m = _COUNTRY_RE.search(line) if "country" in low else None
+        tz_m = _TZ_RE.search(line)
+
         if portal_m and "portal" in low:
             cur["portal"] = portal_m.group(1)
         if mac_m:
@@ -214,12 +236,17 @@ def _parse_txt(text: str, now: datetime) -> tuple[list[InventoryRecord], list[st
             cur["expiry_raw"] = exp_m.group(1).strip()
         if "ip" in low and _IP_RE.search(line):
             cur["ip"] = _IP_RE.search(line).group(1)
+        if country_m:
+            cur["country"] = country_m.group(1).strip()
+        if tz_m:
+            cur["timezone"] = tz_m.group(1).strip()
     flush()
 
     records, raw_macs = [], []
     for i, f in enumerate(rows, 1):
         records.append(_build_record(i, f.get("portal"), f.get("ip"), f["mac"],
-                                     f.get("expiry_raw"), now))
+                                     f.get("expiry_raw"), now,
+                                     f.get("country"), f.get("timezone")))
         raw_macs.append(_normalize_mac(f["mac"]))
     return records, raw_macs
 
@@ -236,7 +263,8 @@ def _rows_to_records(rows: list[dict[str, Any]], now: datetime
         mac = _MAC_RE.search(mac).group(1)
         records.append(_build_record(
             len(records) + 1, _first(low, _PORTAL_KEYS), _first(low, _IP_KEYS),
-            mac, _first(low, _EXP_KEYS), now))
+            mac, _first(low, _EXP_KEYS), now,
+            _first(low, _COUNTRY_KEYS), _first(low, _TZ_KEYS)))
         raw_macs.append(_normalize_mac(mac))
     return records, raw_macs, invalid
 

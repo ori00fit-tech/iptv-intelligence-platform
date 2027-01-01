@@ -41,7 +41,7 @@ can open from your computer **and your phone** on the same network.
 | History digest | Per-source summary: run count, **availability**, latest/best/worst/average score, span and trend |
 | Playlist updates | Give a source its newer playlist without losing its history |
 | Dashboard | Responsive dark UI (**desktop + phone**), **keyboard-accessible tabs** (WAI-ARIA), with search/sort, **run history**, alerts and side-by-side **comparison** |
-| Offline inventory | Masked, network-free parsing of a portal/MAC dump (record count, duplicate portals, expiry status) |
+| Offline inventory | Masked, network-free parsing of a portal/MAC dump (per-record portal, IP, country, server timezone, expiry; record count, duplicate portals/MACs, expiry status) |
 | Portal health check | **Opt-in, read-only** reachability check of a URL you authorize — DNS, TLS, HTTP status, latency and redirects, classified (reachable / auth required / access denied / service error / unreachable / unknown). Not a portal/Stalker/MAC checker; a success status is never proof the service works. Off until enabled in `config.yaml` |
 | Export | **CSV, JSON, PDF** reports — no secrets included. **M3U** of the best channels — **contains your credentials** |
 

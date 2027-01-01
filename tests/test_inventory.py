@@ -197,3 +197,70 @@ def test_api_inventory_detects_uploaded_filename(client):
 def test_mask_mac_unchanged():
     assert mask_mac(MAC1) == "00:1A:**:**:**:01"
     assert mask_mac("bad") == "**:**:**:**:**:**"
+
+
+# --- Smart Parser: country + timezone, records kept separate (synthetic data) ---
+
+NOW_2027 = datetime(2027, 1, 1)
+
+# Two separate records, line-oriented with emoji prefixes, as a real dump looks.
+# MAC addresses are synthetic test values — never real subscription data.
+SMART_SAMPLE = (
+    "\U0001F30D Portal : http://france-server.example:8080/c/\n"
+    "\U0001F4E1 IP : 203.0.113.10\n"
+    "\U0001F511 MAC : 00:1A:79:AA:AA:01\n"
+    "\U0001F1EB\U0001F1F7 Country : France\n"
+    "\U0001F552 Timezone : Europe/Paris\n"
+    "\u23F3 Expired on : June 11, 2027, 1:37 am\n"
+    "\n"
+    "\U0001F30D Portal : http://paris-server.example:8080/c/\n"
+    "\U0001F4E1 IP : 203.0.113.20\n"
+    "\U0001F511 MAC : 00:1A:79:BB:BB:02\n"
+    "\U0001F1EB\U0001F1F7 Country : France\n"
+    "\U0001F552 Timezone : Europe/Paris\n"
+    "\u23F3 Expired on : November 20, 2026, 8:00 pm\n"
+)
+
+
+def test_smart_parser_two_separate_records():
+    res = parse_inventory(SMART_SAMPLE, now=NOW_2027)
+    assert res["total_records"] == 2
+    assert res["distinct_portals"] == 2 and res["single_portal"] is False
+    assert res["active"] == 1 and res["expired"] == 1          # 2027 future, 2026 expired
+    assert _no_raw_mac(res)                                    # masking preserved
+
+
+def test_smart_parser_extracts_country_and_timezone():
+    res = parse_inventory(SMART_SAMPLE, now=NOW_2027)
+    for r in res["records"]:
+        assert r["country"] == "France"
+        assert r["timezone"] == "Europe/Paris"
+        assert r["portal"] and r["server_ip"]                 # portal + IP still extracted
+    assert res["countries"] == ["France"]
+    assert res["timezones"] == ["Europe/Paris"]
+
+
+def test_smart_parser_duplicate_mac_detected():
+    dup = SMART_SAMPLE.replace("00:1A:79:BB:BB:02", "00:1A:79:AA:AA:01")
+    res = parse_inventory(dup, now=NOW_2027)
+    assert res["total_records"] == 2 and res["duplicate_macs"] == 1
+
+
+def test_smart_parser_country_timezone_from_json_and_csv():
+    rows = [{"mac": "00:1A:79:AA:AA:01", "portal": "http://a.example",
+             "country": "France", "timezone": "Europe/Paris", "expiry": "2027-06-11"}]
+    res = parse_inventory(json.dumps(rows), now=NOW_2027)
+    assert res["records"][0]["country"] == "France"
+    assert res["records"][0]["timezone"] == "Europe/Paris"
+    csv_text = ("mac,portal,country,tz,expiry\n"
+                "00:1A:79:AA:AA:01,http://a.example,France,Europe/Paris,2027-06-11\n")
+    res = parse_inventory(csv_text, now=NOW_2027)
+    assert res["records"][0]["country"] == "France"
+    assert res["records"][0]["timezone"] == "Europe/Paris"
+
+
+def test_smart_parser_country_needs_its_label():
+    """A country name inside a portal path is not mistaken for the record field."""
+    sample = ("Portal : http://france.example/c/\nMAC : 00:1A:79:AA:AA:01\n")
+    res = parse_inventory(sample, now=NOW_2027)
+    assert res["records"][0]["country"] is None
