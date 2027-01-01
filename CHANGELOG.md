@@ -2,6 +2,26 @@
 
 All notable changes to IPTV Intelligence.
 
+## [Unreleased]
+
+### Added
+- An opt-in, read-only **portal health check** for a URL you own or are
+  authorized to test (Import → "Portal health check"). It reports DNS
+  resolution, TLS validity, HTTP status, latency and redirect behaviour, and
+  classifies the result (reachable / auth required / access denied / service
+  error / unreachable / unknown). `GET /api/online`, `POST /api/portal/health`.
+- It reuses the existing SSRF protection (resolve once, pin the vetted IP, block
+  private / loopback / link-local / metadata; every redirect hop revalidated),
+  and the result is masked — a redacted URL and host only, never a credential.
+- An `online` section in `config.yaml`, **off by default**: no URL is contacted
+  for a health check until it is explicitly enabled.
+
+### Scope
+- The health check is a generic read-only URL reachability diagnostic only. It
+  speaks no portal/Stalker protocol, sends no MAC, performs no authentication,
+  and a success status is never treated as proof the IPTV service works. Portal
+  / Stalker / MAC authentication remains out of scope.
+
 ## [0.4.0] — 2026-12-31
 
 Compare subscriptions channel by channel, watch for drops, and keep history

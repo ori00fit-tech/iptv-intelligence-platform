@@ -8,8 +8,15 @@ subscription list you already possess and produce a *masked, offline*
 inventory: how many records, duplicates, and expiry status by date.
 
 It deliberately provides NO function to connect to a portal or validate a
-MAC. Building a reachability/authentication checker on top of this list is
-out of scope for IPTV Intelligence by design.
+MAC. Building a portal/MAC reachability or authentication checker on top of
+this list is out of scope for IPTV Intelligence by design: this module neither
+reads a MAC against a portal nor contacts any host here.
+
+(A separate, standalone feature — `app/net/health.py` — can check whether an
+http(s) URL the user explicitly authorizes is reachable, as a read-only
+DNS/TLS/HTTP-status/latency diagnostic. It is NOT wired to this inventory list,
+sends no MAC, performs no authentication, and speaks no portal/Stalker
+protocol. It does not change the boundary stated above.)
 
 Nothing here is stored: every function is pure. It takes text in and returns
 a masked summary; the raw text and raw MAC addresses live only on the stack

@@ -9,6 +9,11 @@ or activate a MAC / Stalker subscription. Such an adapter would change the
 project's stated scope and needs a README scope change plus documented external
 authorization before it could be added. The registry only accepts the
 authorized kinds below, and a test pins that set.
+
+The read-only URL health check (`app/net/health.py`) is NOT a source adapter:
+it produces no channels, is not in this registry, and speaks no portal/Stalker
+protocol. It only reports whether an authorized URL is reachable, so it does not
+widen the adapter boundary stated here.
 """
 from __future__ import annotations
 

@@ -42,6 +42,7 @@ can open from your computer **and your phone** on the same network.
 | Playlist updates | Give a source its newer playlist without losing its history |
 | Dashboard | Responsive dark UI (**desktop + phone**), **keyboard-accessible tabs** (WAI-ARIA), with search/sort, **run history**, alerts and side-by-side **comparison** |
 | Offline inventory | Masked, network-free parsing of a portal/MAC dump (record count, duplicate portals, expiry status) |
+| Portal health check | **Opt-in, read-only** reachability check of a URL you authorize — DNS, TLS, HTTP status, latency and redirects, classified (reachable / auth required / access denied / service error / unreachable / unknown). Not a portal/Stalker/MAC checker; a success status is never proof the service works. Off until enabled in `config.yaml` |
 | Export | **CSV, JSON, PDF** reports — no secrets included. **M3U** of the best channels — **contains your credentials** |
 
 ## Result states (never fabricated)
@@ -228,6 +229,8 @@ to get a trusted result. Stored results can never be edited, by design.
 | POST | `/api/backup` | Encrypted backup (`passphrase`) |
 | POST | `/api/restore` | Replace all data (`file`, `passphrase`) |
 | POST | `/api/inventory` | Offline masked inventory (`text` or `file`) |
+| GET | `/api/online` | Whether the portal health check is enabled, and its limits |
+| POST | `/api/portal/health` | Read-only reachability check of one authorized `url` (disabled until `online.enabled`) |
 | GET | `/api/export?format=csv\|json\|pdf` | Download report |
 | GET | `/api/export/playlist?favorites=&min_score=` | How many channels the playlist would hold |
 | POST | `/api/export/playlist` | M3U **with credentials** (`confirm: true`, `favorites`, `min_score`) |
