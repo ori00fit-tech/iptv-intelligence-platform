@@ -24,7 +24,7 @@ a{color:inherit;text-decoration:none}
   padding:2px 7px;border-radius:999px}
 .actions{display:flex;gap:6px}
 
-.tabs{display:flex;gap:4px;padding:8px 12px;border-bottom:1px solid var(--line);
+.tabs{display:flex;flex-wrap:wrap;gap:4px;padding:8px 12px;border-bottom:1px solid var(--line);
   position:sticky;top:53px;background:var(--bg);z-index:5}
 .tab{flex:1;background:transparent;border:1px solid var(--line);color:var(--muted);
   padding:9px;border-radius:10px;font:inherit;font-weight:600;cursor:pointer}
@@ -227,3 +227,13 @@ tbody tr:hover{background:#0f1726}
 .health-item{padding:8px 0;border-top:1px solid var(--line)}
 .health-item:first-child{border-top:0}
 .health-summary{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:6px}
+
+/* Channel Intelligence */
+.ci-dist{display:flex;flex-wrap:wrap;gap:14px 26px;margin-top:.5rem}
+.ci-block{min-width:150px}
+.ci-block h3{font-size:.8rem;margin:.2rem 0;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.04em}
+.ci-block>div{margin:2px 0}
+.pager{display:flex;gap:10px;align-items:center;justify-content:center;margin-top:.5rem}
+#ciSource,#cmpA,#cmpB{max-width:16rem}
+#ciTable{min-width:0}
+#ciTable td,#ciTable th{white-space:normal;overflow-wrap:anywhere}

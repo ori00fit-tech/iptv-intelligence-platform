@@ -32,7 +32,9 @@ function selectTab(t,focus){
   $$(".view").forEach(v=>v.classList.add("hidden"));
   $("#view-"+t.dataset.tab).classList.remove("hidden");
   if(focus)t.focus();
-  if(t.dataset.tab==="compare"){renderComparePicker();listVersions();loadBestSources();}
+  if(t.dataset.tab==="channels"){initChannels();}
+  if(t.dataset.tab==="compare"){renderComparePicker();listVersions();loadBestSources();
+    fillComparePlaylists();}
 }
 TABS.forEach(t=>t.onclick=()=>selectTab(t));
 // Arrow keys move between tabs, as the WAI-ARIA tabs pattern expects.
@@ -545,6 +547,211 @@ async function loadOnline(){
     }
   }catch{/* health panel stays usable; the endpoint reports the real state */}
 }
+
+/* ---------- channel intelligence ---------- */
+const AV_LABEL={AVAILABLE:"Available",UNAVAILABLE:"Unavailable",AUTH_REQUIRED:"Auth required",
+  TIMEOUT:"Timeout",UNKNOWN:"Unknown"};
+const AV_SEV={AVAILABLE:"good",UNAVAILABLE:"bad",AUTH_REQUIRED:"warn",TIMEOUT:"bad",UNKNOWN:"muted"};
+const CI={sid:null,channels:[],status:{},page:0,size:50,job:null,es:null,ct:{enabled:false}};
+
+function initChannels(){
+  const sel=$("#ciSource");const before=sel.value||CI.sid||"";
+  sel.innerHTML=STATE.sources.map(s=>
+    `<option value="${esc(s.source_id)}">${esc(s.label)}</option>`).join("")
+    ||`<option value="">No sources imported yet</option>`;
+  if(STATE.sources.some(s=>s.source_id===before))sel.value=before;
+  sel.onchange=()=>{CI.sid=sel.value;CI.status={};CI.page=0;loadCI();};
+  loadChannelTestGate();
+  CI.sid=sel.value||null;
+  if(CI.sid)loadCI();
+}
+async function loadChannelTestGate(){
+  try{CI.ct=await api("/api/channel-test");
+    const off=!CI.ct.enabled;
+    $("#ciRun").disabled=off;
+    $("#ciTestHint").innerHTML=off
+      ?'Availability testing is <b>disabled</b>. Set <code>channel_test.enabled: true</code> '
+       +'in config.yaml, then restart, to use it.'
+      :`Controlled, bounded test (concurrency ${esc(CI.ct.max_concurrency)}, up to `
+       +`${esc(CI.ct.max_urls)} URLs, never continuous). `
+       +(CI.ct.ffprobe&&CI.ct.verify_media?'Media is confirmed with ffprobe — ':'ffprobe media check off — ')
+       +'an HTTP success alone is not proof a channel plays. No portal/MAC login, no decryption.';
+  }catch{/* endpoint reports the real state */}
+}
+async function loadCI(){
+  if(!CI.sid)return;
+  let intel,list;
+  try{[intel,list]=await Promise.all([
+    api(`/api/sources/${CI.sid}/intelligence`),
+    api(`/api/sources/${CI.sid}/channels`)]);
+  }catch(e){return toast(why(e));}
+  CI.channels=list.channels||[];
+  renderCIStats(intel);renderCIDist(intel);
+  const cats=Object.keys(intel.categories||{});
+  $("#ciCategory").innerHTML='<option value="">All categories</option>'+
+    cats.map(c=>`<option value="${esc(c)}">${esc(c)} (${esc(intel.categories[c])})</option>`).join("");
+  renderCITable();
+}
+function renderCIStats(d){
+  const avail=CI.lastCounts||{};
+  const tested=Object.values(avail).reduce((a,b)=>a+b,0);
+  const cards=[
+    ["Channels",fmt(d.total),""],["Distinct names",fmt(d.distinct_names),""],
+    ["Duplicates",fmt(d.duplicate_channels),d.duplicate_channels?"warn":""],
+    ["No logo",fmt(d.without_logo),d.without_logo?"warn":""],
+    ["No metadata",fmt(d.without_metadata),d.without_metadata?"warn":""],
+    ...(tested?[
+      ["Available",fmt(avail.AVAILABLE||0),"accent"],
+      ["Unavailable",fmt(avail.UNAVAILABLE||0),"bad"],
+      ["Auth req.",fmt(avail.AUTH_REQUIRED||0),"warn"],
+      ["Timeout",fmt(avail.TIMEOUT||0),""],
+      ["Unknown",fmt(avail.UNKNOWN||0),""]]:[]),
+  ];
+  $("#ciStats").innerHTML=cards.map(([k,v,c])=>
+    `<div class="card"><div class="k">${esc(k)}</div><div class="v ${esc(c)}">${v}</div></div>`).join("");
+  $("#ciTotal").textContent=(CI.lastTestedAt?`last tested ${new Date(CI.lastTestedAt*1000).toLocaleString()}`:"");
+}
+function renderCIDist(d){
+  const block=(title,obj)=>{const e=Object.entries(obj||{}).slice(0,8);
+    return e.length?`<div class="ci-block"><h3>${esc(title)}</h3>`+
+      e.map(([k,v])=>`<div><span class="muted sm">${esc(k)}</span> <b>${esc(v)}</b></div>`).join("")
+      +`</div>`:"";};
+  $("#ciDist").innerHTML=block("Categories",d.categories)+block("Groups",d.groups)+
+    block("Countries",d.countries)+block("Languages",d.languages)+
+    (d.top_duplicates&&d.top_duplicates.length
+      ?`<div class="ci-block"><h3>Top duplicates</h3>`+d.top_duplicates.slice(0,8).map(t=>
+        `<div><span class="muted sm">${esc(t.name)}</span> <b>×${esc(t.count)}</b></div>`).join("")+`</div>`:"");
+}
+function ciFiltered(){
+  const q=$("#ciSearch").value.trim().toLowerCase();
+  const cat=$("#ciCategory").value, st=$("#ciStatus").value, sort=$("#ciSort").value;
+  let rows=CI.channels.filter(c=>{
+    if(q&&!(c.name||"").toLowerCase().includes(q))return false;
+    if(cat&&c.category!==cat)return false;
+    if(st){const s=CI.status[c.id];
+      if(st==="__untested"){if(s)return false;}else if(s!==st)return false;}
+    return true;});
+  rows.sort((a,b)=>sort==="category"?(a.category||"").localeCompare(b.category||"")
+    :sort==="status"?(CI.status[a.id]||"~").localeCompare(CI.status[b.id]||"~")
+    :(a.name||"").localeCompare(b.name||""));
+  return rows;
+}
+function renderCITable(){
+  const rows=ciFiltered();
+  const pages=Math.max(1,Math.ceil(rows.length/CI.size));
+  CI.page=Math.min(CI.page,pages-1);
+  const page=rows.slice(CI.page*CI.size,(CI.page+1)*CI.size);
+  $("#ciTable tbody").innerHTML=page.map(c=>{
+    const s=CI.status[c.id];
+    const badge=s?`<span class="hbadge ${AV_SEV[s]||"muted"}">${esc(AV_LABEL[s]||s)}</span>`
+      :`<span class="muted sm">not tested</span>`;
+    return `<tr><td>${fmt(c.name)}</td><td>${fmt(c.category)}</td><td>${fmt(c.group_title)}</td>`+
+      `<td>${c.logo?'<span class="ok">✓</span>':'<span class="muted">—</span>'}</td>`+
+      `<td>${badge}</td></tr>`;}).join("")
+    ||`<tr><td colspan="5" class="muted sm">No channels match.</td></tr>`;
+  $("#ciPage").textContent=`${rows.length} channels · page ${CI.page+1} / ${pages}`;
+  $("#ciPrev").disabled=CI.page<=0;$("#ciNext").disabled=CI.page>=pages-1;
+}
+["ciSearch","ciCategory","ciStatus","ciSort"].forEach(id=>{
+  const el=$("#"+id);el.oninput=el.onchange=()=>{CI.page=0;renderCITable();};});
+$("#ciPrev").onclick=()=>{if(CI.page>0){CI.page--;renderCITable();}};
+$("#ciNext").onclick=()=>{CI.page++;renderCITable();};
+
+// Exports carry channel metadata and availability only — never the stream URL,
+// so no credential can leave in a report.
+function ciExportRows(){
+  return ciFiltered().map(c=>({name:c.name||"",category:c.category||"",
+    group:c.group_title||"",has_logo:!!c.logo,tvg_id:c.tvg_id||"",
+    availability:CI.status[c.id]||"NOT_TESTED"}));
+}
+function download(name,type,text){
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;
+  document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000);
+}
+$("#ciCsv").onclick=()=>{
+  const rows=ciExportRows();if(!rows.length)return toast("No channels to export.");
+  const cols=Object.keys(rows[0]);
+  const cell=v=>{const s=String(v);return /[",\n]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s;};
+  const csv=[cols.join(","),...rows.map(r=>cols.map(c=>cell(r[c])).join(","))].join("\n");
+  download("channels.csv","text/csv",csv);
+};
+$("#ciJson").onclick=()=>{
+  const rows=ciExportRows();if(!rows.length)return toast("No channels to export.");
+  download("channels.json","application/json",JSON.stringify(rows,null,2));
+};
+
+$("#ciRun").onclick=async()=>{
+  if(!CI.sid)return toast("Pick a source first.");
+  if(CI.job)return toast("A test is already running.");
+  try{const job=await api(`/api/sources/${CI.sid}/availability`,{method:"POST"});
+    openAvailability(job.job_id);
+  }catch(e){toast(why(e));}
+};
+$("#ciCancel").onclick=()=>{if(CI.job)api(`/api/avjobs/${CI.job}/cancel`,{method:"POST"}).catch(()=>{});};
+function openAvailability(jid){
+  CI.job=jid;CI.status={};CI.lastCounts=null;
+  $("#ciBarWrap").classList.remove("hidden");$("#ciBar").style.width="0%";
+  $("#ciRun").classList.add("hidden");$("#ciCancel").classList.remove("hidden");
+  $("#ciCount").textContent="0 / ?";$("#ciNow").textContent="";
+  CI.es=new EventSource(`/api/avjobs/${jid}/events`);
+  CI.es.onmessage=ev=>handleAvEvent(JSON.parse(ev.data));
+  CI.es.onopen=()=>{};
+  CI.es.onerror=()=>{if(CI.es&&CI.es.readyState===EventSource.CLOSED){toast("Live progress was lost.");closeAvailability();}
+    else $("#ciNow").textContent="Reconnecting…";};
+}
+function handleAvEvent(ev){
+  if(ev.type==="tested"){
+    CI.status[ev.channel_id]=ev.status;
+    const pct=ev.total?Math.round(ev.done/ev.total*100):0;
+    $("#ciBar").style.width=pct+"%";
+    $("#ciCount").textContent=`${ev.done} / ${ev.total}`;
+    $("#ciNow").textContent=`${AV_LABEL[ev.status]||ev.status} · ${ev.name}`;
+    renderCITable();
+  }else if(ev.type==="job_done"){
+    const r=ev.result||{};CI.lastCounts=r.counts||{};CI.lastTestedAt=r.tested_at;
+    (r.results||[]).forEach(x=>{CI.status[x.channel_id]=x.status;});
+    toast(r.cancelled?"Test cancelled":`Tested ${r.tested} of ${r.total}`);
+  }else if(ev.type==="job_error"){toast("Test failed: "+esc(ev.error));
+  }else if(ev.type==="__end__"){closeAvailability();}
+}
+function closeAvailability(){
+  if(CI.es){CI.es.close();CI.es=null;}CI.job=null;
+  $("#ciRun").classList.remove("hidden");$("#ciCancel").classList.add("hidden");
+  if(CI.sid){api(`/api/sources/${CI.sid}/intelligence`).then(d=>{renderCIStats(d);renderCIDist(d);}).catch(()=>{});}
+  renderCITable();
+  setTimeout(()=>$("#ciBarWrap").classList.add("hidden"),2000);
+}
+
+/* ---------- compare two playlists (metadata) ---------- */
+function fillComparePlaylists(){
+  const opts=STATE.sources.map(s=>`<option value="${esc(s.source_id)}">${esc(s.label)}</option>`).join("");
+  const a=$("#cmpA"),b=$("#cmpB");if(!a||!b)return;
+  const av=a.value,bv=b.value;
+  a.innerHTML=opts;b.innerHTML=opts;
+  if(STATE.sources.some(s=>s.source_id===av))a.value=av;
+  if(STATE.sources.some(s=>s.source_id===bv))b.value=bv;
+  else if(STATE.sources.length>1)b.selectedIndex=1;
+}
+const cmpPlayBtn=$("#cmpPlayBtn");
+if(cmpPlayBtn)cmpPlayBtn.onclick=async()=>{
+  const a=$("#cmpA").value,b=$("#cmpB").value;
+  if(!a||!b||a===b)return toast("Pick two different playlists.");
+  let d;try{d=await api("/api/compare/playlists",{method:"POST",
+    headers:{"Content-Type":"application/json"},body:JSON.stringify({a,b})});
+  }catch(e){return toast(why(e));}
+  const list=(title,arr)=>`<div class="ci-block"><h3>${esc(title)} (${arr.length})</h3>`+
+    (arr.length?arr.slice(0,50).map(x=>`<div class="muted sm">${esc(x)}</div>`).join(""):'<div class="muted sm">—</div>')+`</div>`;
+  const changed=`<div class="ci-block"><h3>Changed metadata (${d.changed.length})</h3>`+
+    (d.changed.length?d.changed.slice(0,50).map(c=>`<div class="muted sm">${esc(c.name)}: `+
+      Object.keys(c.changes).join(", ")+`</div>`).join(""):'<div class="muted sm">—</div>')+`</div>`;
+  const out=$("#cmpPlayOut");out.classList.remove("hidden");
+  out.innerHTML=`<div class="muted sm">${esc(d.label_a)} (${esc(d.count_a)}) → ${esc(d.label_b)} (${esc(d.count_b)})`+
+    ` · shared ${esc(d.shared)} · dups ${esc(d.duplicates_a)}/${esc(d.duplicates_b)}</div>`+
+    `<div class="ci-dist">`+list("New",d.new)+list("Removed",d.removed)+changed+
+    (d.availability_changes&&d.availability_changes.length
+      ?list("Availability changed",d.availability_changes.map(c=>`${c.name}: ${c.from}→${c.to}`)):"")+`</div>`;
+};
 
 function gotoDashboard(){$$(".tab").find(t=>t.dataset.tab==="dashboard").click();}
 
