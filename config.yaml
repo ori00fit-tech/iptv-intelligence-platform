@@ -66,6 +66,8 @@ online:
   enabled: false
   timeout_seconds: 10          # overall budget for one check
   max_redirects: 4             # each redirect hop is revalidated (SSRF-safe)
+  max_concurrency: 2           # URLs checked at once in a batch (keep low)
+  max_urls: 25                 # most URLs one batch may check (no mass scanning)
 
 scoring:
   # No score unless this share of the tested channels has every critical metric,

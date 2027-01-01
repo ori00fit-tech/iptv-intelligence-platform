@@ -210,3 +210,61 @@ def test_endpoint_enabled(client, server, monkeypatch):
     body = r.json()
     assert body["classification"] == REACHABLE and body["http_status"] == 200
     assert body["service_confirmed"] is False
+
+
+# --- batch check ---
+
+def _enable(main, server, monkeypatch, **online):
+    monkeypatch.setattr(main.cfg.online, "enabled", True)
+    monkeypatch.setattr(main.cfg, "network", _allow(server))
+    for k, v in online.items():
+        monkeypatch.setattr(main.cfg.online, k, v)
+
+
+def test_batch_mixed(client, server, monkeypatch):
+    from app import main
+    _enable(main, server, monkeypatch)
+    base = f"http://127.0.0.1:{server}"
+    urls = f"{base}/ok\n{base}/auth\n{base}/denied"
+    r = client.post("/api/portal/health/batch", data={"urls": urls})
+    assert r.status_code == 200
+    d = r.json()
+    assert d["total"] == 3
+    assert d["counts"][REACHABLE] == 1 and d["counts"][AUTH_REQUIRED] == 1
+    assert d["counts"][ACCESS_DENIED] == 1
+
+
+def test_batch_deduplicates(client, server, monkeypatch):
+    from app import main
+    _enable(main, server, monkeypatch)
+    u = f"http://127.0.0.1:{server}/ok"
+    r = client.post("/api/portal/health/batch", data={"urls": f"{u}\n{u}\n  \n{u}"})
+    assert r.json()["total"] == 1                # duplicates and blanks dropped
+
+
+def test_batch_cap(client, server, monkeypatch):
+    from app import main
+    _enable(main, server, monkeypatch, max_urls=1)
+    base = f"http://127.0.0.1:{server}"
+    r = client.post("/api/portal/health/batch", data={"urls": f"{base}/ok\n{base}/auth"})
+    assert r.status_code == 400 and "limit" in r.json()["detail"].lower()
+
+
+def test_batch_empty_is_rejected(client, server, monkeypatch):
+    from app import main
+    _enable(main, server, monkeypatch)
+    r = client.post("/api/portal/health/batch", data={"urls": "   \n  \n"})
+    assert r.status_code == 400
+
+
+def test_batch_disabled_by_default(client):
+    r = client.post("/api/portal/health/batch", data={"urls": "http://example.test/"})
+    assert r.status_code == 503
+
+
+def test_batch_masks_every_result(client, server, monkeypatch):
+    from app import main
+    _enable(main, server, monkeypatch)
+    u = f"http://user:secret@127.0.0.1:{server}/ok?token=abc123"
+    r = client.post("/api/portal/health/batch", data={"urls": u})
+    assert "secret" not in r.text and "token" not in r.text and "abc123" not in r.text

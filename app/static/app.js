@@ -493,12 +493,11 @@ const HEALTH_LABEL={reachable:"Reachable",auth_required:"Auth required",
   unreachable:"Unreachable",unknown:"Unknown"};
 const HEALTH_SEV={reachable:"good",auth_required:"warn",access_denied:"warn",
   service_error:"bad",unreachable:"bad",unknown:"muted"};
-function renderHealth(d){
-  const out=$("#healthOut");out.classList.remove("hidden");
+function healthRow(d){
   const row=(k,v)=>v==null||v===""?"":
-    `<div><span class="muted sm">${esc(k)}</span> <b>${esc(v)}</b></div>`;
+    `<span><span class="muted sm">${esc(k)}</span> <b>${esc(v)}</b></span>`;
   const tls=d.tls_ok==null?"":(d.tls_ok?"valid":"FAILED"+(d.tls_error?` (${d.tls_error})`:""));
-  out.innerHTML=
+  return `<div class="health-item">`+
     `<div class="health-head"><span class="hbadge ${esc(HEALTH_SEV[d.classification]||"muted")}">`+
       `${esc(HEALTH_LABEL[d.classification]||d.classification)}</span>`+
       `<span class="muted sm">${esc(d.url)}</span></div>`+
@@ -511,11 +510,22 @@ function renderHealth(d){
       row("TLS",tls)+
     `</div>`+
     (d.redirects&&d.redirects.length
-      ?`<div class="muted sm">Redirects: ${d.redirects.map(esc).join(" → ")}</div>`:"");
+      ?`<div class="muted sm">Redirects: ${d.redirects.map(esc).join(" → ")}</div>`:"")+
+    `</div>`;
+}
+function renderHealth(d){
+  const out=$("#healthOut");out.classList.remove("hidden");
+  const summary=d.total>1
+    ? `<div class="health-summary"><b>${esc(d.total)} checked</b> · `+
+      Object.entries(d.counts).map(([k,v])=>
+        `<span class="hbadge ${esc(HEALTH_SEV[k]||"muted")}">${esc(HEALTH_LABEL[k]||k)} ${esc(v)}</span>`
+      ).join(" ")+`</div>`
+    : "";
+  out.innerHTML=summary+d.results.map(healthRow).join("");
 }
 $("#healthForm").onsubmit=e=>{e.preventDefault();
   busy(e.target,async()=>{
-    try{renderHealth(await api("/api/portal/health",{method:"POST",body:new FormData(e.target)}));}
+    try{renderHealth(await api("/api/portal/health/batch",{method:"POST",body:new FormData(e.target)}));}
     catch(err){
       const out=$("#healthOut");out.classList.remove("hidden");
       out.innerHTML=`<div class="muted sm">${esc(why(err))}</div>`;

@@ -223,4 +223,7 @@ tbody tr:hover{background:#0f1726}
 .hbadge.bad{color:var(--bad);border-color:var(--bad)}
 .hbadge.muted{color:var(--muted)}
 .health-grid{display:flex;flex-wrap:wrap;gap:8px 22px;margin:.4rem 0}
-.health-grid>div b{margin-left:4px}
+.health-grid>span b{margin-left:4px}
+.health-item{padding:8px 0;border-top:1px solid var(--line)}
+.health-item:first-child{border-top:0}
+.health-summary{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:6px}

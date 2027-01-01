@@ -16,7 +16,7 @@ const {chromium, devices} = require('playwright');
     await p.click('button[type=submit]');
     await p.click('[data-tab=import]');
     // Portal health check (read-only online diagnostic) against an authorized URL.
-    await p.fill('#healthForm [name=url]', portalUrl);
+    await p.fill('#healthForm [name=urls]', portalUrl);
     await p.click('#healthForm button');
     await p.waitForSelector('#healthOut .hbadge');
     out.health = await p.locator('#healthOut').innerText();

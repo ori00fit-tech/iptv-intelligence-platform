@@ -111,6 +111,40 @@ async def portal_health(cfg: Config, url: str) -> dict[str, Any]:
     return result.to_dict()
 
 
+def _clean_urls(urls: list[str]) -> list[str]:
+    """Trim, drop blanks, and de-duplicate while keeping order."""
+    seen, out = set(), []
+    for u in urls:
+        u = (u or "").strip()
+        if u and u not in seen:
+            seen.add(u)
+            out.append(u)
+    return out
+
+
+async def portal_health_batch(cfg: Config, urls: list[str]) -> dict[str, Any]:
+    """Check several authorized URLs with a low, bounded concurrency. The batch
+    is capped (no mass scanning) and every result is masked. Raises ValueError
+    if the batch is empty or over the cap."""
+    cleaned = _clean_urls(urls)
+    if not cleaned:
+        raise ValueError("No URLs provided.")
+    if len(cleaned) > cfg.online.max_urls:
+        raise ValueError(f"Too many URLs: {len(cleaned)} (limit {cfg.online.max_urls}).")
+
+    sem = asyncio.Semaphore(cfg.online.max_concurrency)
+
+    async def one(u: str) -> dict[str, Any]:
+        async with sem:
+            return await portal_health(cfg, u)
+
+    results = await asyncio.gather(*(one(u) for u in cleaned))
+    counts: dict[str, int] = {}
+    for r in results:
+        counts[r["classification"]] = counts.get(r["classification"], 0) + 1
+    return {"total": len(results), "counts": counts, "results": results}
+
+
 _STORED = ("id", "name", "url", "category", "country", "language", "group_title")
 
 

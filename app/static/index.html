@@ -116,12 +116,15 @@
     <div class="panel" id="healthPanel">
       <div class="panel-head"><h2>Portal health check (authorized URL)</h2></div>
       <form id="healthForm" class="form">
-        <label>URL to check
-          <input name="url" placeholder="https://your-authorized-host/path" required /></label>
+        <label>URL(s) to check — one per line
+          <textarea name="urls" rows="3"
+            placeholder="https://your-authorized-host/path&#10;https://another-authorized-host/path"
+            required></textarea></label>
         <button class="btn ghost" type="submit">Check reachability</button>
         <p class="hint" id="healthHint">Read-only: DNS, TLS, HTTP status, latency and
           redirects. It is not a portal / Stalker / MAC checker, it sends no login, and a
-          success status is never proof that the IPTV service works.</p>
+          success status is never proof that the IPTV service works. A batch is bounded
+          (low concurrency, capped count) — no mass scanning.</p>
       </form>
       <div id="healthOut" class="out hidden"></div>
     </div>

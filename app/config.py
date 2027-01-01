@@ -116,10 +116,14 @@ class OnlineConfig:
     enabled: bool = False
     timeout_seconds: float = 10.0
     max_redirects: int = 4
+    max_concurrency: int = 2          # how many URLs a batch check runs at once
+    max_urls: int = 25                # cap on URLs per batch (no aggressive scanning)
 
     def validate(self) -> None:
         if self.timeout_seconds <= 0 or self.max_redirects < 0:
             raise ValueError("online needs timeout_seconds > 0 and max_redirects >= 0")
+        if self.max_concurrency < 1 or self.max_urls < 1:
+            raise ValueError("online needs max_concurrency >= 1 and max_urls >= 1")
 
 
 @dataclass
@@ -220,6 +224,8 @@ def load_config(path: str | Path | None = None) -> Config:
             enabled=bool(onl.get("enabled", False)),
             timeout_seconds=float(onl.get("timeout_seconds", 10)),
             max_redirects=int(onl.get("max_redirects", 4)),
+            max_concurrency=int(onl.get("max_concurrency", 2)),
+            max_urls=int(onl.get("max_urls", 25)),
         ),
         network=NetworkPolicy.from_config(
             allow_private, net.get("allowed_private_targets") or []),

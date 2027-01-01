@@ -28,8 +28,8 @@ from .security import SecurityMiddleware, session_token
 from .selection import Selection
 from .service import (NeedsConfirmation, best_channels, best_playlist, compare_sources_across,
                       dashboard_data, history_summary, import_playlist, import_source,
-                      list_channels, list_versions, portal_health, quality_alerts,
-                      run_benchmark, trend)
+                      list_channels, list_versions, portal_health, portal_health_batch,
+                      quality_alerts, run_benchmark, trend)
 
 _STATIC = Path(__file__).resolve().parent / "static"
 
@@ -219,6 +219,18 @@ async def api_portal_health(url: str = Form(..., max_length=4096)) -> JSONRespon
     if not url.strip():
         raise HTTPException(400, "No URL provided.")
     result = await portal_health(cfg, url)
+    return JSONResponse(sanitize(result))
+
+
+@app.post("/api/portal/health/batch")
+async def api_portal_health_batch(urls: str = Form(..., max_length=100_000)) -> JSONResponse:
+    """Read-only reachability check of several authorized URLs (one per line),
+    with a low, bounded concurrency and a cap. Results are masked."""
+    _require_online()
+    try:
+        result = await portal_health_batch(cfg, urls.splitlines())
+    except ValueError as e:
+        raise HTTPException(400, str(e))
     return JSONResponse(sanitize(result))
 
 

@@ -87,11 +87,13 @@ def test_phone(live, serve, hls):
             ("Good channel with quite a long name HD", "s.m3u8")))
     out = subprocess.run(
         [NODE, str(Path(__file__).with_name("ux_check.js")), app.base, app.pin(), playlist,
-         str(app.pid), os.environ.get("UX_SHOTS", ""), f"{srv.base}/s.m3u8"],
+         str(app.pid), os.environ.get("UX_SHOTS", ""),
+         f"{srv.base}/s.m3u8\n{srv.base}/gone.ts"],       # a batch of two URLs
         capture_output=True, text=True, timeout=55)
     assert out.returncode == 0, out.stderr
     res = json.loads(out.stdout)
-    assert "Reachable" in res["health"] and res["cutImport"] == []   # portal health, no overflow
+    assert "Reachable" in res["health"] and "2 checked" in res["health"]   # batch summary
+    assert res["cutImport"] == []                                          # no overflow
     assert res["resumed"] >= 1 and res["replayed"] == 3      # reopened, nothing shown twice
     assert res["cutLive"] == res["cutDetails"] == res["cutDash"] == res["cutCompare"] == res["cutHist"] == []
     assert "Monitoring" in res["monitor"]       # health status is on the dashboard
