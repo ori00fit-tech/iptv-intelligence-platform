@@ -22,6 +22,7 @@ from .parsers.m3u import parse_m3u_text, deduplicate
 from .net.safe_fetch import fetch_text
 from .net.health import check_url
 from .redact import sanitize
+from .analysis.availability import Availability, check_availability
 from .selection import GROUPS, Chosen, Selection, choose, in_group
 from .analysis.benchmark import benchmark_channels
 from .analysis.alerts import source_alerts
@@ -146,6 +147,71 @@ async def portal_health_batch(cfg: Config, urls: list[str]) -> dict[str, Any]:
 
 
 _STORED = ("id", "name", "url", "category", "country", "language", "group_title")
+
+
+async def availability_run(db: DB, cfg: Config, sid: str, *,
+                           channel_ids: Optional[list[int]] = None,
+                           control: Optional[Any] = None,
+                           emit: Optional[Any] = None) -> dict[str, Any]:
+    """Test the availability of a source's channels with a low, bounded
+    concurrency and a hard cap — never continuous, never a scanner. Each URL is
+    classified by the availability engine (SSRF-safe, masked). `control` (a
+    JobControl) allows cancellation between items; `emit` reports progress.
+    Results are ephemeral: nothing is stored here."""
+    if not db.get_source(sid):
+        raise KeyError(f"source {sid} not found")
+    ct = cfg.channel_test
+    chans = [c for c in channels_for(db, sid, urls=True) if c.url]
+    if channel_ids is not None:
+        idset = set(channel_ids)
+        chans = [c for c in chans if c.id in idset]
+    capped = chans[:ct.max_urls]
+    total = len(capped)
+    counts: dict[str, int] = {s.value: 0 for s in Availability}
+    results: list[dict[str, Any]] = []
+    queue = list(capped)
+    lock = asyncio.Lock()
+    done = 0
+
+    async def worker() -> None:
+        nonlocal done
+        while True:
+            if control is not None and control.cancelled:
+                return
+            async with lock:
+                if not queue:
+                    return
+                ch = queue.pop(0)
+            r = await check_availability(
+                ch.url, policy=cfg.network,
+                http_timeout=ct.http_timeout_seconds,
+                probe_timeout=ct.probe_timeout_seconds,
+                verify_media=ct.verify_media, max_redirects=ct.max_redirects,
+                retries=ct.retry_limit)
+            d = r.to_dict()
+            d["channel_id"], d["name"] = ch.id, ch.name
+            async with lock:
+                done += 1
+                counts[d["status"]] = counts.get(d["status"], 0) + 1
+                results.append(d)
+                at = done
+            if emit is not None:
+                await emit({"type": "tested", "done": at, "total": total,
+                            "status": d["status"], "name": ch.name,
+                            "channel_id": ch.id})
+
+    workers = [asyncio.create_task(worker())
+               for _ in range(max(1, min(ct.max_concurrency, total)))]
+    try:
+        await asyncio.gather(*workers)
+    finally:
+        for w in workers:
+            w.cancel()
+        await asyncio.gather(*workers, return_exceptions=True)
+    cancelled = control is not None and control.cancelled
+    return {"source_id": sid, "total": total, "tested": len(results),
+            "counts": counts, "cancelled": cancelled,
+            "results": results, "tested_at": time.time()}
 
 
 def channels_for(db: DB, sid: str, include_removed: bool = False,

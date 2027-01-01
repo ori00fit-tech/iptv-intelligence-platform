@@ -20,16 +20,18 @@ from .analysis.probe import FFMPEG_MISSING, ffmpeg_missing
 from .crypto import Cipher, VaultError, create_key, is_sensitive, load_key
 from .database import DB, restorable_content
 from .jobs import JobManager, TooManyJobs
+from .avjobs import AvailabilityJobManager, TooManyJobs as TooManyAvJobs
 from .monitor import monitor_loop, status as monitor_status
 from .net.policy import FetchError, SSRFError
 from .parsers.inventory import parse_inventory
 from .redact import install_log_redaction, sanitize
 from .security import SecurityMiddleware, session_token
 from .selection import Selection
-from .service import (NeedsConfirmation, best_channels, best_playlist, compare_sources_across,
-                      dashboard_data, history_summary, import_playlist, import_source,
-                      list_channels, list_versions, portal_health, portal_health_batch,
-                      quality_alerts, run_benchmark, trend)
+from .service import (NeedsConfirmation, availability_run, best_channels, best_playlist,
+                      compare_sources_across, dashboard_data, history_summary, import_playlist,
+                      import_source, list_channels, list_versions, portal_health,
+                      portal_health_batch, quality_alerts, run_benchmark, trend)
+from .analysis.availability import ffprobe_available
 
 _STATIC = Path(__file__).resolve().parent / "static"
 
@@ -52,6 +54,7 @@ def open_vault() -> Cipher:
 
 db = DB(cfg.db_path, open_vault())
 jobs = JobManager(db, cfg)
+avjobs = AvailabilityJobManager(db, cfg)
 
 
 def announce_pin(pin: str) -> None:
@@ -203,6 +206,13 @@ def _require_online() -> None:
                                  "true in config.yaml to turn on the portal health check.")
 
 
+def _require_channel_test() -> None:
+    """Channel availability testing stays off until explicitly enabled."""
+    if not cfg.channel_test.enabled:
+        raise HTTPException(503, "Channel availability testing is disabled. Set "
+                                 "channel_test.enabled: true in config.yaml to turn it on.")
+
+
 @app.get("/api/online")
 async def api_online() -> dict:
     """Whether the online portal health check is enabled, and its limits."""
@@ -232,6 +242,72 @@ async def api_portal_health_batch(urls: str = Form(..., max_length=100_000)) -> 
     except ValueError as e:
         raise HTTPException(400, str(e))
     return JSONResponse(sanitize(result))
+
+
+@app.get("/api/channel-test")
+async def api_channel_test() -> dict:
+    """Whether channel availability testing is enabled, its limits, and whether
+    ffprobe (for media verification) is present."""
+    ct = cfg.channel_test
+    return {"enabled": ct.enabled, "max_concurrency": ct.max_concurrency,
+            "max_urls": ct.max_urls, "retry_limit": ct.retry_limit,
+            "verify_media": ct.verify_media, "ffprobe": ffprobe_available()}
+
+
+@app.post("/api/sources/{sid}/availability")
+async def api_availability(sid: str,
+                           channel_ids: Optional[list[int]] = Body(None)) -> dict:
+    """Start a controlled availability run over a source's channels; stream
+    progress via SSE. Gated, bounded, never continuous."""
+    _require_channel_test()
+    try:
+        job = avjobs.start(sid, channel_ids)
+    except KeyError as e:
+        raise HTTPException(404, str(e))
+    except TooManyAvJobs as e:
+        raise HTTPException(429, str(e))
+    return job.snapshot()
+
+
+@app.post("/api/sources/{sid}/availability/sync")
+async def api_availability_sync(sid: str,
+                                channel_ids: Optional[list[int]] = Body(None)) -> dict:
+    """Blocking availability run (no live progress) — handy for scripts/tests."""
+    _require_channel_test()
+    try:
+        return sanitize(await availability_run(db, cfg, sid, channel_ids=channel_ids))
+    except KeyError as e:
+        raise HTTPException(404, str(e))
+
+
+@app.get("/api/avjobs/{job_id}")
+async def api_avjob(job_id: str) -> dict:
+    job = avjobs.get(job_id)
+    if not job:
+        raise HTTPException(404, "job not found")
+    snap = job.snapshot()
+    snap["result"] = sanitize(job.result)
+    return snap
+
+
+@app.get("/api/avjobs/{job_id}/events")
+async def api_avjob_events(job_id: str, request: Request) -> StreamingResponse:
+    job = avjobs.get(job_id)
+    if not job:
+        raise HTTPException(404, "job not found")
+    token = session_token(request.headers)
+    return StreamingResponse(
+        avjobs.subscribe(job, authorized=lambda: auth.device_for(token) is not None),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@app.post("/api/avjobs/{job_id}/cancel")
+async def api_avjob_cancel(job_id: str) -> dict:
+    if not avjobs.cancel(job_id):
+        raise HTTPException(409, "cannot cancel job in its current state")
+    return {"job_id": job_id, "action": "cancel", "ok": True}
 
 
 def _update_args(source_id: str, confirm: bool) -> dict:
