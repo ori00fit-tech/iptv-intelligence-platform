@@ -127,6 +127,32 @@ class OnlineConfig:
 
 
 @dataclass
+class ChannelTestConfig:
+    """Controlled availability testing of imported channels. Off by default: no
+    stream is contacted until this is explicitly enabled. It classifies each URL
+    (available / unavailable / auth required / timeout / unknown) with a low,
+    bounded concurrency and a hard cap — never continuous, never a scanner. When
+    verify_media is on and ffprobe is present, it confirms valid media without
+    downloading or retaining content; an HTTP success alone stays UNKNOWN."""
+    enabled: bool = False
+    http_timeout_seconds: float = 10.0
+    probe_timeout_seconds: float = 8.0
+    verify_media: bool = True          # use ffprobe to confirm media (no retention)
+    max_concurrency: int = 2           # streams tested at once (keep low)
+    max_urls: int = 200                # strict cap on URLs tested in one run
+    retry_limit: int = 1               # extra tries on an inconclusive result only
+    max_redirects: int = 4
+
+    def validate(self) -> None:
+        if self.http_timeout_seconds <= 0 or self.probe_timeout_seconds <= 0:
+            raise ValueError("channel_test needs positive timeouts")
+        if self.max_concurrency < 1 or self.max_urls < 1:
+            raise ValueError("channel_test needs max_concurrency >= 1 and max_urls >= 1")
+        if self.retry_limit < 0 or self.max_redirects < 0:
+            raise ValueError("channel_test needs retry_limit >= 0 and max_redirects >= 0")
+
+
+@dataclass
 class Config:
     host: str = "0.0.0.0"
     port: int = 8000
@@ -135,6 +161,7 @@ class Config:
     scoring: ScoringConfig = field(default_factory=ScoringConfig)
     monitor: MonitorConfig = field(default_factory=MonitorConfig)
     online: OnlineConfig = field(default_factory=OnlineConfig)
+    channel_test: ChannelTestConfig = field(default_factory=ChannelTestConfig)
     log_level: str = "INFO"
     log_file: Path = _ROOT / "data" / "iptv_intelligence.log"
     mask_sensitive: bool = True
@@ -176,6 +203,7 @@ def load_config(path: str | Path | None = None) -> Config:
     sec = raw.get("security") or {}
     mon = raw.get("monitor") or {}
     onl = raw.get("online") or {}
+    cht = raw.get("channel_test") or {}
     net = raw.get("network") or {}
     allow_private = net.get("allow_private_targets", False)
     if not isinstance(allow_private, bool):
@@ -227,6 +255,16 @@ def load_config(path: str | Path | None = None) -> Config:
             max_concurrency=int(onl.get("max_concurrency", 2)),
             max_urls=int(onl.get("max_urls", 25)),
         ),
+        channel_test=ChannelTestConfig(
+            enabled=bool(cht.get("enabled", False)),
+            http_timeout_seconds=float(cht.get("http_timeout_seconds", 10)),
+            probe_timeout_seconds=float(cht.get("probe_timeout_seconds", 8)),
+            verify_media=bool(cht.get("verify_media", True)),
+            max_concurrency=int(cht.get("max_concurrency", 2)),
+            max_urls=int(cht.get("max_urls", 200)),
+            retry_limit=int(cht.get("retry_limit", 1)),
+            max_redirects=int(cht.get("max_redirects", 4)),
+        ),
         network=NetworkPolicy.from_config(
             allow_private, net.get("allowed_private_targets") or []),
         ssl_certfile=server.get("ssl_certfile"),
@@ -236,6 +274,7 @@ def load_config(path: str | Path | None = None) -> Config:
     cfg.benchmark.validate()
     cfg.monitor.validate()
     cfg.online.validate()
+    cfg.channel_test.validate()
     cfg.db_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.log_file.parent.mkdir(parents=True, exist_ok=True)
     return cfg

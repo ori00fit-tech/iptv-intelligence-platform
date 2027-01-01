@@ -69,6 +69,22 @@ online:
   max_concurrency: 2           # URLs checked at once in a batch (keep low)
   max_urls: 25                 # most URLs one batch may check (no mass scanning)
 
+# Controlled availability testing of imported channels. Off by default: no
+# stream is contacted until enabled. Classifies each channel URL (available /
+# unavailable / auth required / timeout / unknown); with verify_media it uses a
+# lightweight ffprobe read to confirm valid media WITHOUT downloading or keeping
+# content. An HTTP success alone is never reported as "available". Never
+# continuous, never a scanner. No portal/MAC auth and no DRM circumvention.
+channel_test:
+  enabled: false
+  http_timeout_seconds: 10
+  probe_timeout_seconds: 8
+  verify_media: true           # confirm media with ffprobe (no retention)
+  max_concurrency: 2           # streams tested at once (keep low)
+  max_urls: 200                # strict cap on URLs tested in one run
+  retry_limit: 1               # extra tries on an inconclusive result only
+  max_redirects: 4
+
 scoring:
   # No score unless this share of the tested channels has every critical metric,
   # and at least min_channels do (or all of them, for smaller sources).
